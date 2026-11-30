@@ -11,6 +11,7 @@ import logging
 import uuid
 import warnings
 from base64 import b64encode
+from collections.abc import Mapping
 from dataclasses import asdict
 from decimal import Decimal
 from functools import wraps
@@ -576,9 +577,24 @@ class CyberSourcePaymentGateway(
                 request, "query_params", getattr(request, "GET", {})
             )
 
-        signature = self._generate_cybersource_sa_signature(passed_payload)
+        # A JSON body can be a list or a string; CyberSource always posts form data
+        if not isinstance(passed_payload, Mapping):
+            return False
 
-        return passed_payload["signature"] == signature
+        if not isinstance(passed_payload.get("signed_field_names"), str):
+            return False
+        try:
+            signature = self._generate_cybersource_sa_signature(passed_payload)
+        except KeyError:
+            # signed_field_names names a field that isn't in the payload
+            return False
+
+        passed_signature = passed_payload.get("signature")
+        # Compare bytes in constant time: compare_digest raises TypeError on a
+        # non-ASCII str, which would turn a bad signature into a 500
+        return isinstance(passed_signature, str) and hmac.compare_digest(
+            passed_signature.encode("utf-8"), signature.encode("utf-8")
+        )
 
     def convert_to_order(self, response):
         """

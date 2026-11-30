@@ -218,6 +218,77 @@ def test_cybersource_response_auth(order, cartitems):
     )
 
 
+def _signed_response_payload():
+    """Return a minimal CyberSource response payload with a valid signature."""
+    payload = {
+        "decision": "ACCEPT",
+        "req_reference_number": "mitxonline-dev-1",
+        "signed_field_names": "decision,req_reference_number,signed_field_names",
+    }
+    payload["signature"] = (
+        CyberSourcePaymentGateway()._generate_cybersource_sa_signature(  # noqa: SLF001
+            payload
+        )
+    )
+    return payload
+
+
+def test_cybersource_response_validation_valid():
+    """A correctly signed response passes validation."""
+    assert CyberSourcePaymentGateway().perform_processor_response_validation(
+        FakeRequest(_signed_response_payload(), "POST")
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides, remove",  # noqa: PT006
+    [
+        ({"signature": "not-a-real-signature"}, None),
+        ({"signature": "sïgnature"}, None),  # non-ASCII
+        ({"signature": ["signature"]}, None),  # non-string, e.g. from a JSON body
+        ({}, "signature"),
+        ({}, "signed_field_names"),
+        ({"signed_field_names": ["decision", "signed_field_names"]}, None),
+        ({"signed_field_names": "decision,missing_field"}, None),
+    ],
+)
+def test_cybersource_response_validation_rejects_malformed(overrides, remove):
+    """A wrong, malformed or missing signature fails validation instead of raising."""
+    payload = _signed_response_payload()
+    payload.update(overrides)
+    if remove:
+        del payload[remove]
+
+    assert (
+        CyberSourcePaymentGateway().perform_processor_response_validation(
+            FakeRequest(payload, "POST")
+        )
+        is False
+    )
+
+
+@pytest.mark.parametrize("data", [["signature"], "signature", None])
+def test_cybersource_response_validation_rejects_non_object_body(data):
+    """A JSON body that is not an object fails validation instead of raising."""
+    assert (
+        CyberSourcePaymentGateway().perform_processor_response_validation(
+            FakeRequest(data, "POST")
+        )
+        is False
+    )
+
+
+def test_cybersource_response_validation_unset_key_raises(settings):
+    """A missing security key is a misconfiguration, not a forged response."""
+    payload = _signed_response_payload()
+    settings.MITOL_PAYMENT_GATEWAY_CYBERSOURCE_SECURITY_KEY = None
+
+    with pytest.raises(AttributeError):
+        CyberSourcePaymentGateway().perform_processor_response_validation(
+            FakeRequest(payload, "POST")
+        )
+
+
 @pytest.mark.parametrize(
     "response_payload, expected_response_code",  # noqa: PT006
     [
