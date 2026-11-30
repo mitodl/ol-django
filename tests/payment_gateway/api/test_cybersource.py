@@ -56,7 +56,7 @@ class FakeRequest:
     the response.
     """
 
-    data: dict
+    data: object
     method: str
 
 
@@ -250,6 +250,10 @@ def test_cybersource_response_validation_valid():
         ({}, "signed_field_names"),
         ({"signed_field_names": ["decision", "signed_field_names"]}, None),
         ({"signed_field_names": "decision,missing_field"}, None),
+        # A JSON "\ud800" escape decodes to a lone surrogate, which can't be
+        # UTF-8 encoded
+        ({"signature": "\ud800"}, None),
+        ({"decision": "\ud800"}, None),
     ],
 )
 def test_cybersource_response_validation_rejects_malformed(overrides, remove):
