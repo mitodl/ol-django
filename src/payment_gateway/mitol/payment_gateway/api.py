@@ -585,15 +585,20 @@ class CyberSourcePaymentGateway(
             return False
         try:
             signature = self._generate_cybersource_sa_signature(passed_payload)
-        except KeyError:
-            # signed_field_names names a field that isn't in the payload
+        except (KeyError, UnicodeEncodeError):
+            # signed_field_names names a field that isn't in the payload, or a
+            # field value can't be UTF-8 encoded (a lone surrogate from JSON)
             return False
 
         passed_signature = passed_payload.get("signature")
-        # Compare bytes in constant time: compare_digest raises TypeError on a
-        # non-ASCII str, which would turn a bad signature into a 500
-        return isinstance(passed_signature, str) and hmac.compare_digest(
-            passed_signature.encode("utf-8"), signature.encode("utf-8")
+        # A valid signature is Base64, so ASCII. Checking first also keeps
+        # compare_digest (TypeError on a non-ASCII str) and encode
+        # (UnicodeEncodeError on a lone surrogate) from turning a bad
+        # signature into a 500.
+        if not isinstance(passed_signature, str) or not passed_signature.isascii():
+            return False
+        return hmac.compare_digest(
+            passed_signature.encode("ascii"), signature.encode("ascii")
         )
 
     def convert_to_order(self, response):
