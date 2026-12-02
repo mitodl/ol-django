@@ -110,16 +110,22 @@ class ApisixUserMiddleware(RemoteUserMiddleware):
 
         Compares on the session backend's lookup field after its
         clean_username(), as strings, so a non-string lookup field (e.g. a
-        UUIDField) or a backend that overrides either one still matches.
+        UUIDField) or a backend that overrides either one still matches. A user
+        that some other middleware attached, with no login session, falls back
+        to the lookup field setting and the raw header value.
         """
-        backend = auth.load_backend(request.session[auth.BACKEND_SESSION_KEY])
+        backend_path = request.session.get(auth.BACKEND_SESSION_KEY)
+        backend = auth.load_backend(backend_path) if backend_path else None
         lookup_field = getattr(
             backend, "lookup_field", settings.MITOL_APIGATEWAY_USER_LOOKUP_FIELD
         )
         session_value = getattr(request.user, lookup_field, None)
         if session_value is None:
             return False
-        return str(session_value) == str(self.clean_username(user_id, request))
+        clean_username = getattr(backend, "clean_username", None)
+        if clean_username is not None:
+            user_id = clean_username(user_id)
+        return str(session_value) == str(user_id)
 
     async def aprocess_request(self, request):
         """
