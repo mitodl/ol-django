@@ -1,0 +1,9 @@
+### Fixed
+
+- A userinfo header that carries no usable ID (it doesn't decode, isn't a JSON object, or has no ID field) is handled like a missing header, so `PersistentApisixUserMiddleware` keeps the session instead of logging it out.
+- When the header names the session user but `authenticate()` no longer returns that user (e.g. `configure_user` raised, which `ApisixRemoteUserBackend` turns into `None`), the middleware acts on that result directly. It used to fall through to `RemoteUserMiddleware`, which authenticated a second time, running `configure_user` twice and sending `user_login_failed` twice. The request now ends logged out instead of retrying, and the next request logs in again. This also applies when `USERNAME_FIELD` is the lookup field, where the old fall-through kept the session.
+- The middleware's same-user check uses the session backend's `lookup_field` and `clean_username()`, and both it and the backend compare the values as strings. A non-string lookup field (e.g. a `UUIDField`) or a backend subclass that overrides either one no longer logs the user out and back in on every request.
+
+### Changed
+
+- With no gateway header, the middleware ignores a `REMOTE_USER` that the app server set in `request.META`. Only the gateway's userinfo header can log a user in.
