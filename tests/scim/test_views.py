@@ -4,6 +4,7 @@ import json
 import logging
 import operator
 import random
+import sys
 from collections.abc import Callable
 from functools import reduce
 from http import HTTPStatus
@@ -870,7 +871,8 @@ def test_user_search_rejects_unparseable_filter(scim_client):
 
 def test_user_search_rejects_deeply_nested_filter(scim_client):
     """Nesting deep enough to hit the recursion limit is a 400, not a 500"""
-    depth = 300
+    # every level takes at least one frame, so this overflows whatever the limit
+    depth = sys.getrecursionlimit()
     nested = "not (" * depth + 'userName eq "x"' + ")" * depth
     resp = scim_client.post(
         reverse("ol-scim:users-search"),
