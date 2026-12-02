@@ -14,7 +14,10 @@ from django.contrib.sessions.middleware import SessionMiddleware
 from django.http import HttpResponse, QueryDict
 from django.test import RequestFactory
 from mitol.apigateway.backends import ApisixRemoteUserBackend
-from mitol.apigateway.middleware import ApisixUserMiddleware
+from mitol.apigateway.middleware import (
+    ApisixUserMiddleware,
+    PersistentApisixUserMiddleware,
+)
 from mitol.apigateway.signals import user_synced
 from mitol.common.factories.defaults import SsoUserFactory
 
@@ -239,10 +242,10 @@ def test_middleware_switches_to_different_header_user():
 
 
 @pytest.mark.usefixtures("apisix_backend")
-def test_middleware_same_user_resolving_elsewhere_falls_through(mocker):
+def test_middleware_same_user_resolving_elsewhere_logs_in_once(mocker):
     """
-    If authenticate() resolves a matching session user to someone else, the
-    normal RemoteUserMiddleware login path runs.
+    If authenticate() resolves a matching session user to someone else, that
+    user is logged in without authenticating a second time.
     """
     session_user = SsoUserFactory.create()
     other_user = SsoUserFactory.create()
@@ -250,30 +253,142 @@ def test_middleware_same_user_resolving_elsewhere_falls_through(mocker):
     request = logged_in_request(session_user, payload)
     session_key = request.session.session_key
 
-    mocker.patch.object(auth, "authenticate", return_value=other_user)
+    authenticate = mocker.patch.object(auth, "authenticate", return_value=other_user)
     login = mocker.spy(auth, "login")
 
     middleware = ApisixUserMiddleware(lambda req: HttpResponse())  # noqa: ARG005
     middleware.process_request(request)
 
+    authenticate.assert_called_once()
     login.assert_called_once_with(request, other_user)
     assert request.user.pk == other_user.pk
     assert request.session.session_key != session_key
 
 
 @pytest.mark.usefixtures("apisix_backend")
-def test_middleware_same_user_deactivated_logs_out():
-    """A session user the backend now rejects is logged out."""
+def test_middleware_same_user_deactivated_logs_out_once(mocker):
+    """
+    A session user the backend now rejects is logged out, and configure_user
+    and user_login_failed run once, not again through RemoteUserMiddleware.
+    """
     test_user = SsoUserFactory.create()
     payload, _ = generate_fake_apisix_payload(user=test_user)
     request = logged_in_request(test_user, payload)
     request.user.is_active = False
     request.user.save()
 
+    authenticate = mocker.spy(auth, "authenticate")
+    configure_user = mocker.spy(ApisixRemoteUserBackend, "configure_user")
+    login_failed = mocker.Mock()
+    auth.signals.user_login_failed.connect(login_failed)
+    try:
+        middleware = ApisixUserMiddleware(lambda req: HttpResponse())  # noqa: ARG005
+        middleware.process_request(request)
+    finally:
+        auth.signals.user_login_failed.disconnect(login_failed)
+
+    assert request.user.is_anonymous
+    authenticate.assert_called_once()
+    configure_user.assert_called_once()
+    login_failed.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "not base64 json",
+        encode_payload(["a", "list"]),
+        encode_payload({"email": "no-id@example.com"}),
+    ],
+)
+@pytest.mark.usefixtures("apisix_backend")
+def test_persistent_middleware_keeps_session_on_unusable_header(mocker, header):
+    """
+    A header with no usable ID is treated like a missing header, which
+    PersistentApisixUserMiddleware doesn't log out on.
+    """
+    test_user = SsoUserFactory.create()
+    request = logged_in_request(test_user, header)
+    session_key = request.session.session_key
+    logout = mocker.spy(auth, "logout")
+
+    middleware = PersistentApisixUserMiddleware(lambda req: HttpResponse())  # noqa: ARG005
+    middleware.process_request(request)
+
+    logout.assert_not_called()
+    assert "REMOTE_USER" not in request.META
+    assert request.user.pk == test_user.pk
+    assert request.session.session_key == session_key
+
+
+@pytest.mark.usefixtures("apisix_backend")
+def test_middleware_logs_out_on_unusable_header():
+    """The non-persistent middleware still logs out on a header with no ID."""
+    test_user = SsoUserFactory.create()
+    request = logged_in_request(test_user, "not base64 json")
+
     middleware = ApisixUserMiddleware(lambda req: HttpResponse())  # noqa: ARG005
     middleware.process_request(request)
 
     assert request.user.is_anonymous
+
+
+@pytest.mark.usefixtures("apisix_backend")
+def test_middleware_same_user_non_string_lookup_field(mocker, settings):
+    """
+    The same-user check compares as strings, so a non-string lookup field
+    (here the integer pk; a UUIDField behaves the same) keeps the session.
+    """
+    settings.MITOL_APIGATEWAY_USER_LOOKUP_FIELD = "id"
+    test_user = SsoUserFactory.create()
+    _, user_info = generate_fake_apisix_payload(user=test_user)
+    user_info[settings.MITOL_APIGATEWAY_USERINFO_ID_FIELD] = str(test_user.pk)
+    request = logged_in_request(test_user, encode_payload(user_info))
+    session_key = request.session.session_key
+    logout = mocker.spy(auth, "logout")
+
+    middleware = ApisixUserMiddleware(lambda req: HttpResponse())  # noqa: ARG005
+    middleware.process_request(request)
+
+    logout.assert_not_called()
+    assert request.user.pk == test_user.pk
+    assert request.session.session_key == session_key
+
+
+class ScimLookupBackend(ApisixRemoteUserBackend):
+    """A backend that looks users up on scim_external_id, case-insensitively."""
+
+    lookup_field = "scim_external_id"
+
+    def clean_username(self, username):
+        """Lower-case the header value."""
+        return username.lower()
+
+
+def test_middleware_same_user_uses_session_backend(mocker, apisix_backend):
+    """
+    The same-user check uses the session backend's lookup_field and
+    clean_username, not MITOL_APIGATEWAY_USER_LOOKUP_FIELD and the raw value.
+    """
+    backend_path = f"{ScimLookupBackend.__module__}.ScimLookupBackend"
+    apisix_backend.AUTHENTICATION_BACKENDS = [backend_path]
+    test_user = SsoUserFactory.create(scim_external_id=FAKE.unique.uuid4().lower())
+    _, user_info = generate_fake_apisix_payload(user=test_user)
+    user_info[settings.MITOL_APIGATEWAY_USERINFO_ID_FIELD] = (
+        test_user.scim_external_id.upper()
+    )
+    request = generate_apisix_request("request", encode_payload(user_info))
+    auth.login(request, test_user, backend=backend_path)
+    request.session.save()
+    session_key = request.session.session_key
+    logout = mocker.spy(auth, "logout")
+
+    middleware = ApisixUserMiddleware(lambda req: HttpResponse())  # noqa: ARG005
+    middleware.process_request(request)
+
+    logout.assert_not_called()
+    assert request.user.pk == test_user.pk
+    assert request.session.session_key == session_key
 
 
 @pytest.mark.django_db(transaction=True)
