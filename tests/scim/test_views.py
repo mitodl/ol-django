@@ -848,6 +848,50 @@ def test_user_search_rejects_undecodable_value(scim_client, filter_value):
     assert "Invalid filter string" in resp.json()["detail"]
 
 
+UNPARSEABLE_FILTER = 'userName eq "unterminated'
+
+
+def test_user_search_rejects_unparseable_filter(scim_client):
+    """A filter the parser can't parse is a 400 from POST /.search, not a 500"""
+    resp = scim_client.post(
+        reverse("ol-scim:users-search"),
+        content_type="application/scim+json",
+        data=json.dumps(
+            {
+                "schemas": [constants.SchemaURI.SERACH_REQUEST],
+                "filter": UNPARSEABLE_FILTER,
+            }
+        ),
+    )
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert "Unable to parse filter" in resp.json()["detail"]
+
+
+def test_user_search_rejects_deeply_nested_filter(scim_client):
+    """Nesting deep enough to hit the recursion limit is a 400, not a 500"""
+    depth = 300
+    nested = "not (" * depth + 'userName eq "x"' + ")" * depth
+    resp = scim_client.post(
+        reverse("ol-scim:users-search"),
+        content_type="application/scim+json",
+        data=json.dumps(
+            {"schemas": [constants.SchemaURI.SERACH_REQUEST], "filter": nested}
+        ),
+    )
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert "nested too deeply" in resp.json()["detail"]
+
+
+def test_user_list_rejects_unparseable_filter(scim_client):
+    """A filter the parser can't parse is a 400 from GET /Users?filter=, not a 500"""
+    resp = scim_client.get(reverse("ol-scim:users"), {"filter": UNPARSEABLE_FILTER})
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert "Unable to parse filter" in resp.json()["detail"]
+
+
 @pytest.mark.django_db(transaction=True)
 def test_patch_without_enclosing_transaction(autocommit_scim_client):
     """PATCH still takes its lock and commits when there is no outer transaction"""

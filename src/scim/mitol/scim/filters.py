@@ -4,7 +4,7 @@ from collections.abc import Callable
 from django.contrib.auth import get_user_model
 from django.db.models import Model, Q
 from mitol.scim.parser import Filters, TermType
-from pyparsing import ParseResults
+from pyparsing import ParseBaseException, ParseResults
 
 
 class FilterQuery:
@@ -104,8 +104,23 @@ class FilterQuery:
 
     @classmethod
     def search(cls, filter_query, request=None):  # noqa: ARG003
-        """Create a search query"""
-        parsed = Filters.parse_string(filter_query, parse_all=True)
+        """
+        Create a search query.
+
+        :raises ValueError: if the filter can't be parsed, which the search
+            views return as a 400
+        """
+        try:
+            parsed = Filters.parse_string(filter_query, parse_all=True)
+        except ParseBaseException as exc:
+            # pyparsing's message is a repr of the grammar it expected, which
+            # tells a client nothing, so report only where parsing stopped
+            msg = f"Unable to parse filter at char {exc.loc}"
+            raise ValueError(msg) from exc
+        except RecursionError as exc:
+            # nested "not (" or valuePath brackets recurse once per level
+            msg = "Unable to parse filter: nested too deeply"
+            raise ValueError(msg) from exc
 
         return cls.model_cls.objects.select_related(*cls.related_selects).filter(
             cls._filters(parsed)
