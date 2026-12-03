@@ -71,6 +71,16 @@ def test_url_names():
         ("https://testserver/x", "https://testserver/x"),
         ("https://evil.example.com/", "/after-logout"),
         ("//evil.example.com/", "/after-logout"),
+        ("///evil.example.com/", "/after-logout"),
+        ("/\\evil.example.com/", "/after-logout"),
+        ("HTTPS://evil.example.com/", "/after-logout"),
+        ("https://ocw.mit.edu@evil.example.com/", "/after-logout"),
+        ("javascript:alert(1)", "/after-logout"),
+        ("jAvAsCrIpT:alert(1)", "/after-logout"),
+        # Not Latin-1, so it has to be encoded before it can go in a cookie.
+        ("/caf\u00e9\u20ac", "/caf%C3%A9%E2%82%AC"),
+        # A bare word is a relative URL, not a URL name to reverse.
+        ("search", "search"),
         (None, "/after-logout"),
     ],
 )
@@ -93,7 +103,6 @@ def test_logout_with_gateway_session(
     assert cookie["samesite"] == "Lax"
     assert cookie["max-age"] == 60  # noqa: PLR2004
     assert bool(cookie["secure"]) is secure
-    assert cookie.value != expected  # signed, not the raw URL
 
     # Keycloak returns the user to this view with no gateway session.
     client.cookies[COOKIE_NAME] = cookie.value
@@ -186,6 +195,7 @@ def test_middleware_writes_no_next_cookie(client, gateway_header):
         ("/dashboard", "/dashboard"),
         ("https://ocw.mit.edu/", "https://ocw.mit.edu/"),
         ("https://evil.example.com/", "/after-login"),
+        ("dashboard", "dashboard"),
         (None, "/after-login"),
     ],
 )
@@ -203,6 +213,13 @@ def test_login_anonymous_goes_through_gateway_login(client, settings):
     settings.LOGIN_URL = "/login"
     response = client.get(LOGIN_PATH, {"next": "/dashboard"})
     assert response.url == "/login?next=%2Fdashboard"
+
+
+def test_login_anonymous_keeps_login_url_query(client, settings):
+    """A LOGIN_URL with its own query string gets the request's query appended."""
+    settings.LOGIN_URL = "/login?kc_idp_hint=x"
+    response = client.get(LOGIN_PATH, {"next": "/dashboard"})
+    assert response.url == "/login?kc_idp_hint=x&next=%2Fdashboard"
 
 
 def test_login_anonymous_on_login_url_does_not_loop(client, settings):

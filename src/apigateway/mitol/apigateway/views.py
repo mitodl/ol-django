@@ -2,12 +2,13 @@
 
 import logging
 from collections.abc import Iterable
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from django.conf import settings
 from django.contrib.auth import logout
-from django.http import HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect, resolve_url
+from django.utils.encoding import iri_to_uri
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 
@@ -22,7 +23,8 @@ def is_safe_redirect_url(request: HttpRequest, url: str | None) -> bool:
 
     The request's own host is always allowed, alongside
     MITOL_APIGATEWAY_ALLOWED_REDIRECT_HOSTS. On a secure request only https
-    URLs are allowed.
+    URLs are allowed. is_secure() is only True behind a TLS-terminating proxy
+    when SECURE_PROXY_SSL_HEADER is set.
     """
     if not url:
         return False
@@ -111,7 +113,9 @@ class ApiGatewayLogoutView(View):
             response = redirect(settings.MITOL_APIGATEWAY_LOGOUT_URL)
             response.set_signed_cookie(
                 cookie_name,
-                next_url,
+                # A cookie value can only carry Latin-1, so encode the URL the
+                # way HttpResponseRedirect encodes Location.
+                iri_to_uri(next_url),
                 salt=LOGOUT_NEXT_COOKIE_SALT,
                 max_age=settings.MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_MAX_AGE,
                 secure=request.is_secure(),
@@ -120,7 +124,7 @@ class ApiGatewayLogoutView(View):
             )
             return response
 
-        response = redirect(next_url)
+        response = HttpResponseRedirect(next_url)
         if cookie_name in request.COOKIES:
             response.delete_cookie(cookie_name, samesite="Lax")
         return response
@@ -143,8 +147,10 @@ class ApiGatewayLoginView(View):
     - should_skip_onboarding: whether to bypass onboarding for this request.
       Defaults to ?skip_onboarding= being set to anything but "0".
     - get_onboarding_redirect_url: the onboarding URL with next attached.
-    - handle_first_login: side effects to run once (set a flag, send a
-      welcome email).
+    - handle_first_login: side effects of a first login (set a flag, send a
+      welcome email). It runs whether or not onboarding is shown, e.g. with
+      ?skip_onboarding=1. Put side effects that only belong to showing
+      onboarding in get_onboarding_redirect_url.
 
     A first login is sent to ?signup_next= if it's safe, else to next.
     """
@@ -180,7 +186,7 @@ class ApiGatewayLoginView(View):
         return f"{onboarding_url}{separator}{urlencode({'next': next_url})}"
 
     def handle_first_login(self, request: HttpRequest) -> None:
-        """Run side effects for a first login."""
+        """Run side effects of a first login, whether or not onboarding is shown."""
 
     def get_gateway_login_redirect(self, request: HttpRequest) -> HttpResponse | None:
         """
@@ -194,10 +200,14 @@ class ApiGatewayLoginView(View):
         redirecting there again would loop.
         """
         login_url = resolve_url(settings.LOGIN_URL)
-        if request.path == login_url:
+        login_path = urlsplit(login_url).path
+        if login_path in {request.path, request.path_info}:
             return None
         query = request.GET.urlencode()
-        return redirect(f"{login_url}?{query}" if query else login_url)
+        if not query:
+            return HttpResponseRedirect(login_url)
+        separator = "&" if urlsplit(login_url).query else "?"
+        return HttpResponseRedirect(f"{login_url}{separator}{query}")
 
     def get(
         self,
@@ -227,4 +237,4 @@ class ApiGatewayLoginView(View):
                 )
             self.handle_first_login(request)
 
-        return redirect(redirect_url)
+        return HttpResponseRedirect(redirect_url)
