@@ -869,11 +869,12 @@ def test_user_search_rejects_unparseable_filter(scim_client):
     assert "Unable to parse filter" in resp.json()["detail"]
 
 
-def test_user_search_rejects_deeply_nested_filter(scim_client):
+@pytest.mark.parametrize(("opening", "closing"), [("not (", ")"), ("emails[", "]")])
+def test_user_search_rejects_deeply_nested_filter(scim_client, opening, closing):
     """Nesting deep enough to hit the recursion limit is a 400, not a 500"""
     # every level takes at least one frame, so this overflows whatever the limit
     depth = sys.getrecursionlimit()
-    nested = "not (" * depth + 'userName eq "x"' + ")" * depth
+    nested = opening * depth + 'userName eq "x"' + closing * depth
     resp = scim_client.post(
         reverse("ol-scim:users-search"),
         content_type="application/scim+json",
