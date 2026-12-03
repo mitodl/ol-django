@@ -11,7 +11,7 @@ We use the `openid-connect` plugin to provide authentication for APISIX routes. 
 - If set to `deny`, the request is denied and APISIX returns a HTTP 401.
 - If set to `pass`, the request is allowed, but as an anonymous user.
 
-If the plugin does see a valid session, it will attach a few headers to the request before it is sent on to the Django application. These include `X-Userinfo` and `X-ID-Token` and `X-Refresh-Token`. Of these, the `X-Userinfo` is the most useful as it contains the user profile data that was retrieved from the identity provider when the session began. (The `apigateway` code uses the `X-Userinfo` header.)
+If the plugin does see a valid session, it can attach a few headers to the request before it is sent on to the Django application: `X-Userinfo`, `X-ID-Token`, `X-Access-Token` and `X-Refresh-Token`, each behind its own `set_*_header` flag. The plugin turns on all but `X-Refresh-Token` by default, but ol-infrastructure's `OLApisixOIDCConfig` turns on only `X-Userinfo` unless an app's stack opts in (see "What the Gateway Sends, and What to Trust" in README.md). Of these, the `X-Userinfo` is the most useful as it contains the user profile data that was retrieved from the identity provider when the session began. (The `apigateway` code uses the `X-Userinfo` header.)
 
 > Note that you can turn these headers _off_ in the plugin configuration, but you can't rename them. (Additionally, you should not turn off the `X-Userinfo` header.)
 
