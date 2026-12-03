@@ -1,5 +1,6 @@
 import operator
 from collections.abc import Callable
+from functools import reduce
 
 from django.contrib.auth import get_user_model
 from django.db.models import Model, Q
@@ -74,19 +75,26 @@ class FilterQuery:
 
     @classmethod
     def _filters(cls, parsed: ParseResults) -> Q:
+        """
+        Combine a chain of filter expressions joined by and/or.
+
+        RFC 7644 3.4.2.2 binds "and" tighter than "or", so the chain is an OR
+        of AND groups. Built that way, the Q() stays two levels deep however
+        long the chain is. Folding it left to right instead nested one level
+        per change of operator, which overflowed Django's recursion in
+        Query._add_q.
+        """
         parsed_iter = iter(parsed)
-        q = cls._filter_expr(next(parsed_iter))
+        or_groups = [[cls._filter_expr(next(parsed_iter))]]
 
-        try:
-            while operator := cls._logical_op(next(parsed_iter)):
-                filter_q = cls._filter_expr(next(parsed_iter))
+        for logical_op, filter_expr in zip(parsed_iter, parsed_iter, strict=True):
+            q = cls._filter_expr(filter_expr)
+            if cls._logical_op(logical_op) is operator.and_:
+                or_groups[-1].append(q)
+            else:
+                or_groups.append([q])
 
-                # combine the previous and next Q() objects using the bitwise operator
-                q = operator(q, filter_q)
-        except StopIteration:
-            pass
-
-        return q
+        return reduce(operator.or_, (reduce(operator.and_, qs) for qs in or_groups))
 
     @classmethod
     def _logical_op(cls, parsed: ParseResults) -> Callable[[Q, Q], Q] | None:
