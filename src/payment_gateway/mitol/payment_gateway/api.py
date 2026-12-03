@@ -577,29 +577,42 @@ class CyberSourcePaymentGateway(
                 request, "query_params", getattr(request, "GET", {})
             )
 
-        # A JSON body can be a list or a string; CyberSource always posts form data
+        # Fail loudly on a misconfigured key (unset, or not UTF-8 encodable) before
+        # the try below turns encoding errors from the payload into a failed check
+        settings.MITOL_PAYMENT_GATEWAY_CYBERSOURCE_SECURITY_KEY.encode("utf-8")
+
+        # Malformed responses log why (never a value or signature) so operators
+        # can tell a dropped field from a forgery. A plain signature mismatch is
+        # left to the caller to log.
+        failed = "CyberSource response validation failed: %s"
+
+        # A JSON body need not be an object; CyberSource always posts form data
         if not isinstance(passed_payload, Mapping):
+            log.warning(failed, "the body is not an object")
             return False
 
         if not isinstance(passed_payload.get("signed_field_names"), str):
+            log.warning(failed, "signed_field_names is missing or not a string")
             return False
         try:
             signature = self._generate_cybersource_sa_signature(passed_payload)
-        except (KeyError, UnicodeEncodeError):
-            # signed_field_names names a field that isn't in the payload, or a
-            # field value can't be UTF-8 encoded (a lone surrogate from JSON)
+        except KeyError as exc:
+            # The field name comes from the caller, so %r escapes it
+            log.warning(failed, f"signed field {exc.args[0]!r:.100} is missing")
+            return False
+        except UnicodeEncodeError:
+            # e.g. a lone surrogate from a JSON "\ud800" escape
+            log.warning(failed, "a signed field value can't be UTF-8 encoded")
             return False
 
         passed_signature = passed_payload.get("signature")
-        # A valid signature is Base64, so ASCII. Checking first also keeps
-        # compare_digest (TypeError on a non-ASCII str) and encode
-        # (UnicodeEncodeError on a lone surrogate) from turning a bad
-        # signature into a 500.
+        # A valid signature is Base64, so ASCII. compare_digest raises TypeError on
+        # a non-ASCII str, so reject those first; the two ASCII strings can then be
+        # compared directly.
         if not isinstance(passed_signature, str) or not passed_signature.isascii():
+            log.warning(failed, "signature is missing, not a string, or not ASCII")
             return False
-        return hmac.compare_digest(
-            passed_signature.encode("ascii"), signature.encode("ascii")
-        )
+        return hmac.compare_digest(passed_signature, signature)
 
     def convert_to_order(self, response):
         """
