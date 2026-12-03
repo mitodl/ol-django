@@ -41,9 +41,11 @@ This route doesn't necessarily need to be an actual endpoint within your applica
 
 ### The Logout Route Is Special
 
-`openid-connect` uses `/logout` as the route for logging the user out. You can change this with the `logout_path` setting. This does not get passed on to the application; instead, set `post_logout_redirect_uri` to the URL you want to redirect to.
+`openid-connect` intercepts the path in its `logout_path` setting (`/logout` if unset) and never passes it on to the application. Set `logout_path` to `/logout/oidc`, which is the default for `MITOL_APIGATEWAY_LOGOUT_URL`, and keep it distinct from the path your app's logout view is mounted at. If the two were the same, the gateway would intercept the app's logout view on every route that carries the plugin, and on a route that doesn't, the view would redirect to itself.
 
-It's recommended to set up a second redirect route to either add or remove the trailing slash from the logout URI. An example is below.
+Set `post_logout_redirect_uri` to the app's logout view (e.g. `https://app.example.com/applogout/`) on a route with `unauth_action: "pass"`. The gateway session is gone by the time Keycloak sends the user back, and the view reads the `next` it saved before the hop. See "Logging Out and User Sessions" in `README.md`.
+
+It's recommended to set up a second redirect route that strips a trailing slash from the logout path. An example is below.
 
 
 ## Example Configuration
@@ -79,7 +81,7 @@ routes:
         ssl_verify: false
         session:
           secret: ${{APISIX_SESSION_SECRET_KEY}}
-        logout_path: "/logout"
+        logout_path: "/logout/oidc"
         post_logout_redirect_uri: ${{APP_LOGOUT_URL}}
         unauth_action: "pass"
     uris:
@@ -107,7 +109,7 @@ This next route adds a `login` route that redirects to the user's dashboard:
         ssl_verify: false
         session:
           secret: ${{APISIX_SESSION_SECRET_KEY}}
-        logout_path: "/logout"
+        logout_path: "/logout/oidc"
         post_logout_redirect_uri: ${{APP_LOGOUT_URL}}
         unauth_action: "auth"
       redirect:
@@ -119,17 +121,19 @@ This next route adds a `login` route that redirects to the user's dashboard:
 
 Note that this is configured with the URI `/login*`; this will catch `/login` and `/login/`. It'll also match if the user appends anything to the URI (such as a query string or anything else). Also note that the priority is set to 10 here - higher numbers are higher priority and this ensures that this route takes precedence over the wildcard route that was set first. It is also set with `unauth_action: "auth"` explicitly for clarity. The app itself does not contain a "/login" endpoint.
 
-This final route strips the trailing slash from `/logout`:
+`APP_LOGOUT_URL` here is the app's logout view (e.g. `https://app.example.com/applogout/`), which the wildcard route above passes through unauthenticated.
+
+This final route strips the trailing slash from `/logout/oidc`. It matches that one URI exactly, so it doesn't capture `/logout/oidc` itself away from the plugin:
 
 ```yaml
   - id: 3
     name: "logout-redirect"
-    desc: "Strip trailing slash from logout redirect."
+    desc: "Strip trailing slash from the gateway logout path."
     priority: 10
     upstream_id: 1
-    uri: "/logout/*"
+    uri: "/logout/oidc/"
     plugins:
       redirect:
-        uri: "/logout"
+        uri: "/logout/oidc"
 
 ```

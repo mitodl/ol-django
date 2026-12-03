@@ -9,6 +9,8 @@
 - `ApiGatewayLogoutView` carries `next` across the gateway and Keycloak logout hop in a signed, HttpOnly, SameSite=Lax cookie (Secure on HTTPS, 60 seconds), validated when written and when read, and deleted when used.
 - `MITOL_APIGATEWAY_LOGOUT_URL` defaults to `/logout/oidc` instead of `/logout`.
 - The logout view's URL name is `apigateway-logout` instead of `logout`.
+- `mitol.apigateway.views.get_redirect_url` takes keyword-only `param_names`, `cookie_values` and a required `default`, and no longer reads the unsigned `next` cookie.
+- The README-routing examples use `logout_path: "/logout/oidc"` and point `post_logout_redirect_uri` at the app's logout view.
 
 ### Removed
 
