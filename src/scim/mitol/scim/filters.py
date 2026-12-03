@@ -147,6 +147,7 @@ class UserFilterQuery(FilterQuery):
     attr_map: dict[tuple[str, str | None], tuple[str, ...]] = {
         ("userName", None): ("username",),
         ("emails", "value"): ("email",),
+        ("emails", None): ("email",),
         ("active", None): ("is_active",),
         ("name", "givenName"): ("first_name",),
         ("name", "familyName"): ("last_name",),

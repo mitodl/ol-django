@@ -929,6 +929,17 @@ def test_user_search_rejects_unknown_attribute(scim_client, filter_query):
     assert "unknown attribute" in resp.json()["detail"]
 
 
+def test_user_search_by_emails_without_value(scim_client):
+    """`emails eq` matches the email case-insensitively, as `emails.value eq` does"""
+    user = UserFactory.create(email="Someone@Example.com")
+    UserFactory.create()
+
+    resp = _post_search(scim_client, 'emails eq "someone@example.com"')
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    assert [found["id"] for found in resp.json()["Resources"]] == [user.scim_id]
+
+
 def test_user_list_rejects_unparseable_filter(scim_client):
     """A filter the parser can't parse is a 400 from GET /Users?filter=, not a 500"""
     resp = scim_client.get(reverse("ol-scim:users"), {"filter": UNPARSEABLE_FILTER})
