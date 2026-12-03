@@ -31,6 +31,8 @@ On the APISIX gateway that ol-infrastructure runs, every request has client-supp
 
 `X-Access-Token` and `Authorization` are not in the global strip list, because some services take them from clients as their own credentials (e.g. Tika's shared secret in `X-Access-Token`). On a route with `openid-connect`, the plugin clears a client's `X-Access-Token` and sets it again only when the route opts in. On a route without `openid-connect`, a client's `X-Access-Token` reaches the app unchanged. So read `X-Access-Token` as a gateway-issued token only on routes protected by `openid-connect` that opt in to it, and never treat `Authorization` as an identity the gateway vouches for.
 
+The plugin clears only the dash spelling, though, so a client's `X_Access_Token` gets past it, and nginx forwards it because APISIX runs with `underscores_in_headers on`. Django's ASGI handler and gunicorn 22.0+ (with its default `header_map`) drop a header with an underscore in its name, but a server that maps it onto `HTTP_X_ACCESS_TOKEN` hands the app the client's value under the same key it reads the gateway's from. A route whose app relies on the gateway's access token should also remove `X_Access_Token` itself, as `marimo_data`'s published routes do with `proxy-rewrite`. The global strip rule already clears every dash and underscore spelling of the four headers it covers.
+
 ### App Configuration
 
 The `apigateway` app needs to be added to the `INSTALLED_APPS` in your Django project:
