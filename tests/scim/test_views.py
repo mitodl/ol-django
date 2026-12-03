@@ -849,44 +849,6 @@ def test_user_search_rejects_undecodable_value(scim_client, filter_value):
     assert "Invalid filter string" in resp.json()["detail"]
 
 
-UNPARSEABLE_FILTER = 'userName eq "unterminated'
-
-
-def test_user_search_rejects_unparseable_filter(scim_client):
-    """A filter the parser can't parse is a 400 from POST /.search, not a 500"""
-    resp = scim_client.post(
-        reverse("ol-scim:users-search"),
-        content_type="application/scim+json",
-        data=json.dumps(
-            {
-                "schemas": [constants.SchemaURI.SERACH_REQUEST],
-                "filter": UNPARSEABLE_FILTER,
-            }
-        ),
-    )
-
-    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
-    assert "Unable to parse filter" in resp.json()["detail"]
-
-
-@pytest.mark.parametrize(("opening", "closing"), [("not (", ")"), ("emails[", "]")])
-def test_user_search_rejects_deeply_nested_filter(scim_client, opening, closing):
-    """Nesting deep enough to hit the recursion limit is a 400, not a 500"""
-    # every level takes at least one frame, so this overflows whatever the limit
-    depth = sys.getrecursionlimit()
-    nested = opening * depth + 'userName eq "x"' + closing * depth
-    resp = scim_client.post(
-        reverse("ol-scim:users-search"),
-        content_type="application/scim+json",
-        data=json.dumps(
-            {"schemas": [constants.SchemaURI.SERACH_REQUEST], "filter": nested}
-        ),
-    )
-
-    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
-    assert "nested too deeply" in resp.json()["detail"]
-
-
 def _post_search(scim_client, filter_query):
     return scim_client.post(
         reverse("ol-scim:users-search"),
@@ -895,6 +857,31 @@ def _post_search(scim_client, filter_query):
             {"schemas": [constants.SchemaURI.SERACH_REQUEST], "filter": filter_query}
         ),
     )
+
+
+UNPARSEABLE_FILTER = 'userName eq "unterminated'
+# pyparsing's own message also ends "(at char 25)", so match the whole phrase
+UNPARSEABLE_DETAIL = "Unable to parse filter at char 25"
+
+
+def test_user_search_rejects_unparseable_filter(scim_client):
+    """A filter the parser can't parse is a 400 from POST /.search, not a 500"""
+    resp = _post_search(scim_client, UNPARSEABLE_FILTER)
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert UNPARSEABLE_DETAIL in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(("opening", "closing"), [("not (", ")"), ("emails[", "]")])
+def test_user_search_rejects_deeply_nested_filter(scim_client, opening, closing):
+    """Nesting deep enough to hit the recursion limit is a 400, not a 500"""
+    # every level takes at least one frame, so this overflows whatever the limit
+    depth = sys.getrecursionlimit()
+    nested = opening * depth + 'userName eq "x"' + closing * depth
+    resp = _post_search(scim_client, nested)
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert "nested too deeply" in resp.json()["detail"]
 
 
 def test_user_search_and_binds_tighter_than_or(scim_client):
@@ -947,7 +934,7 @@ def test_user_list_rejects_unparseable_filter(scim_client):
     resp = scim_client.get(reverse("ol-scim:users"), {"filter": UNPARSEABLE_FILTER})
 
     assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
-    assert "Unable to parse filter" in resp.json()["detail"]
+    assert UNPARSEABLE_DETAIL in resp.json()["detail"]
 
 
 @pytest.mark.django_db(transaction=True)
