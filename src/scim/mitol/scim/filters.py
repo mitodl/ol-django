@@ -3,6 +3,7 @@ from collections.abc import Callable
 from functools import reduce
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import FieldError
 from django.db.models import Model, Q
 from mitol.scim.parser import Filters, TermType
 from pyparsing import ParseBaseException, ParseResults
@@ -115,8 +116,8 @@ class FilterQuery:
         """
         Create a search query.
 
-        :raises ValueError: if the filter can't be parsed, which the search
-            views return as a 400
+        :raises ValueError: if the filter can't be parsed or names an attribute
+            the model has no field for, which the search views return as a 400
         """
         try:
             parsed = Filters.parse_string(filter_query, parse_all=True)
@@ -130,9 +131,14 @@ class FilterQuery:
             msg = "Unable to parse filter: nested too deeply"
             raise ValueError(msg) from exc
 
-        return cls.model_cls.objects.select_related(*cls.related_selects).filter(
-            cls._filters(parsed)
-        )
+        users = cls.model_cls.objects.select_related(*cls.related_selects)
+        try:
+            return users.filter(cls._filters(parsed))
+        except FieldError as exc:
+            # an attribute missing from attr_map is passed through as a field
+            # name (which is how `id eq` works), so one the model lacks lands here
+            msg = "Unable to filter: unknown attribute"
+            raise ValueError(msg) from exc
 
 
 class UserFilterQuery(FilterQuery):

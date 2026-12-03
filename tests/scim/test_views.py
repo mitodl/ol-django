@@ -933,6 +933,15 @@ def test_user_search_long_alternating_chain(scim_client, method):
     assert [found["id"] for found in resp.json()["Resources"]] == [user.scim_id]
 
 
+@pytest.mark.parametrize("filter_query", ['bogusAttr eq "x"', 'name.middleName eq "x"'])
+def test_user_search_rejects_unknown_attribute(scim_client, filter_query):
+    """An attribute the model can't filter on is a 400, not a 500"""
+    resp = _post_search(scim_client, filter_query)
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert "unknown attribute" in resp.json()["detail"]
+
+
 def test_user_list_rejects_unparseable_filter(scim_client):
     """A filter the parser can't parse is a 400 from GET /Users?filter=, not a 500"""
     resp = scim_client.get(reverse("ol-scim:users"), {"filter": UNPARSEABLE_FILTER})
