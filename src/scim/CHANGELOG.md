@@ -6,6 +6,19 @@ and this project uses date-based versioning.
 
 <!-- scriv-insert-here -->
 
+<a id='changelog-2026.12.2'></a>
+## [2026.12.2] - 2026-12-02
+
+### Changed
+
+- Documented why `sync_all_users_to_scim_remote` syncs active users only: a user with no Keycloak match is created in Keycloak, so syncing a retired or merged account would create a disabled Keycloak identity for it and claim its email there.
+
+### Fixed
+
+- The client-side sync's search quotes each email in the SCIM filter as a JSON string (RFC 7644 3.4.2.2). An email with a `"` in its local part, which Django's `EmailValidator` accepts, used to end the comparison value early and rewrite the rest of the filter. Non-ASCII characters are still sent literally.
+
+- The SCIM filter parser decodes a quoted compValue as the JSON string RFC 7644 defines, so `emails.value eq "\"x\"@example.com"` matches the email `"x"@example.com`. It used to strip only the outer quotes and compare with the backslashes still in the value. A value with an escape JSON doesn't define (e.g. `\x41` or a doubled quote), a NUL, or a lone surrogate is now a 400 `Invalid filter string` response.
+
 <a id='changelog-2026.11.13'></a>
 ## [2026.11.13] - 2026-11-13
 
