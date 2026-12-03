@@ -929,6 +929,29 @@ def test_user_search_rejects_unknown_attribute(scim_client, filter_query):
     assert "unknown attribute" in resp.json()["detail"]
 
 
+def test_user_search_logs_unknown_attribute(scim_client, caplog):
+    """An unknown attribute is logged with its traceback, so a bad attr_map shows"""
+    with caplog.at_level(logging.WARNING, logger="mitol.scim.filters"):
+        _post_search(scim_client, 'bogusAttr eq "x"')
+
+    (record,) = (r for r in caplog.records if r.name == "mitol.scim.filters")
+    assert record.exc_info is not None
+    assert "bogusAttr" in str(record.exc_info[1])
+
+
+@pytest.mark.parametrize("method", ["post", "get"])
+def test_user_search_rejects_wrong_value_type(scim_client, method):
+    """A value the field can't hold, e.g. a non-boolean for active, is a 400"""
+    filter_query = 'active eq "maybe"'
+    if method == "post":
+        resp = _post_search(scim_client, filter_query)
+    else:
+        resp = scim_client.get(reverse("ol-scim:users"), {"filter": filter_query})
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert "Unable to filter: invalid value" in resp.json()["detail"]
+
+
 def test_user_search_by_emails_without_value(scim_client):
     """`emails eq` matches the email case-insensitively, as `emails.value eq` does"""
     user = UserFactory.create(email="Someone@Example.com")

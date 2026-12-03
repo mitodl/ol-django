@@ -1,12 +1,15 @@
+import logging
 import operator
 from collections.abc import Callable
 from functools import reduce
 
 from django.contrib.auth import get_user_model
-from django.core.exceptions import FieldError
+from django.core.exceptions import FieldError, ValidationError
 from django.db.models import Model, Q
 from mitol.scim.parser import Filters, TermType
 from pyparsing import ParseBaseException, ParseResults
+
+logger = logging.getLogger(__name__)
 
 
 class FilterQuery:
@@ -116,18 +119,19 @@ class FilterQuery:
         """
         Create a search query.
 
-        :raises ValueError: if the filter can't be parsed or names an attribute
-            the model has no field for, which the search views return as a 400
+        :raises ValueError: if the filter can't be parsed, names an attribute
+            the model has no field for, or compares one with a value its field
+            can't hold, which the search views return as a 400
         """
         try:
             parsed = Filters.parse_string(filter_query, parse_all=True)
         except ParseBaseException as exc:
-            # pyparsing's message is a repr of the grammar it expected, which
-            # tells a client nothing, so report only where parsing stopped
+            # pyparsing's message can be a repr of the grammar it expected,
+            # which tells a client nothing, so report only where parsing stopped
             msg = f"Unable to parse filter at char {exc.loc}"
             raise ValueError(msg) from exc
         except RecursionError as exc:
-            # nested "not (" or valuePath brackets recurse once per level
+            # nested "not (" or valuePath brackets recurse several frames per level
             msg = "Unable to parse filter: nested too deeply"
             raise ValueError(msg) from exc
 
@@ -136,8 +140,15 @@ class FilterQuery:
             return users.filter(cls._filters(parsed))
         except FieldError as exc:
             # an attribute missing from attr_map is passed through as a field
-            # name (which is how `id eq` works), so one the model lacks lands here
+            # name (which is how `id eq` works), so one the model lacks lands
+            # here, and so does a typo in a subclass's attr_map: log it so the
+            # second doesn't hide behind a 400
+            logger.warning("SCIM filter names no model field", exc_info=True)
             msg = "Unable to filter: unknown attribute"
+            raise ValueError(msg) from exc
+        except ValidationError as exc:
+            # e.g. `active eq "maybe"`, which a BooleanField can't hold
+            msg = f"Unable to filter: invalid value: {'; '.join(exc.messages)}"
             raise ValueError(msg) from exc
 
 
