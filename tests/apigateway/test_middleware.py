@@ -292,7 +292,7 @@ async def test_middleware_aprocess_request():
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apisix_backend")
 async def test_middleware_async_call():
-    """Under an async handler the middleware awaits the response and sets the cookie."""
+    """Under an async handler the middleware awaits the response, adds no cookie."""
 
     async def get_response(request):  # noqa: ARG001
         return HttpResponse()
@@ -305,7 +305,7 @@ async def test_middleware_async_call():
     response = await middleware(request)
 
     assert isinstance(response, HttpResponse)
-    assert response.cookies["next"].value == "/somewhere"
+    assert "next" not in response.cookies
     id_field = settings.MITOL_APIGATEWAY_USERINFO_ID_FIELD
     assert request.user.global_id == user_info[id_field]
 
