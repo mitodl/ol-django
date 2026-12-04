@@ -1,5 +1,7 @@
 import hashlib
+import hmac
 import json
+import logging
 import random
 from collections import namedtuple
 from dataclasses import dataclass
@@ -10,6 +12,7 @@ import pytest
 from CyberSource import models as cs_models
 from CyberSource.rest import ApiException
 from django.conf import settings
+from django.test import RequestFactory
 from factory import fuzzy
 from main.factories import CartItemFactory, OrderFactory, RefundFactory
 from mitol.common.utils.datetime import now_in_utc
@@ -56,7 +59,7 @@ class FakeRequest:
     the response.
     """
 
-    data: dict
+    data: object
     method: str
 
 
@@ -216,6 +219,152 @@ def test_cybersource_response_auth(order, cartitems):
     assert PaymentGateway.validate_processor_response(
         MITOL_PAYMENT_GATEWAY_CYBERSOURCE, fake_request
     )
+
+
+def _signed_response_payload():
+    """Return a minimal CyberSource response payload with a valid signature."""
+    payload = {
+        "decision": "ACCEPT",
+        "req_reference_number": "mitxonline-dev-1",
+        "signed_field_names": "decision,req_reference_number,signed_field_names",
+    }
+    payload["signature"] = (
+        CyberSourcePaymentGateway()._generate_cybersource_sa_signature(  # noqa: SLF001
+            payload
+        )
+    )
+    return payload
+
+
+def test_cybersource_response_validation_valid(mocker):
+    """A correctly signed response passes, compared with hmac.compare_digest."""
+    payload = _signed_response_payload()
+    compare_digest = mocker.spy(hmac, "compare_digest")
+
+    assert CyberSourcePaymentGateway().perform_processor_response_validation(
+        FakeRequest(payload, "POST")
+    )
+    compare_digest.assert_called_once_with(payload["signature"], payload["signature"])
+
+
+def test_cybersource_response_validation_wrong_signature_uses_compare_digest(mocker):
+    """A wrong signature is rejected by hmac.compare_digest, not by ==."""
+    payload = {**_signed_response_payload(), "signature": "bm90LXJlYWw="}
+    compare_digest = mocker.spy(hmac, "compare_digest")
+
+    assert (
+        CyberSourcePaymentGateway().perform_processor_response_validation(
+            FakeRequest(payload, "POST")
+        )
+        is False
+    )
+    compare_digest.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "overrides, expected",  # noqa: PT006
+    [({}, True), ({"decision": "REJECT"}, False)],
+)
+def test_cybersource_response_validation_get(overrides, expected):
+    """A GET response is read from the query string, a QueryDict."""
+    payload = {**_signed_response_payload(), **overrides}
+    request = RequestFactory().get("/", payload)
+
+    assert (
+        CyberSourcePaymentGateway().perform_processor_response_validation(request)
+        is expected
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides, remove, reason",  # noqa: PT006
+    [
+        # These already returned False on main
+        ({"signature": "not-a-real-signature"}, None, None),
+        ({"decision": "REJECT"}, None, None),  # signed value tampered with
+        ({"signature": "sïgnature"}, None, "signature is missing"),  # non-ASCII
+        ({"signature": ["signature"]}, None, "signature is missing"),  # not a str
+        # These raised on main
+        ({}, "signature", "signature is missing"),
+        ({}, "signed_field_names", "signed_field_names is missing"),
+        (
+            {"signed_field_names": ["decision", "signed_field_names"]},
+            None,
+            "signed_field_names is missing",
+        ),
+        (
+            {"signed_field_names": "decision,missing_field"},
+            None,
+            "signed field 'missing_field' is missing",
+        ),
+        # A JSON "\ud800" escape decodes to a lone surrogate. In the signature the
+        # ASCII check rejects it; in a signed field it can't be UTF-8 encoded.
+        ({"signature": "\ud800"}, None, "signature is missing"),
+        ({"decision": "\ud800"}, None, "can't be UTF-8 encoded"),
+    ],
+)
+def test_cybersource_response_validation_rejects_malformed(
+    caplog, overrides, remove, reason
+):
+    """
+    A wrong, malformed or missing signature fails validation instead of raising.
+    Malformed responses log why, without any values or signatures.
+    """
+    valid = _signed_response_payload()
+    payload = {**valid, **overrides}
+    if remove:
+        del payload[remove]
+
+    with caplog.at_level(logging.WARNING, logger="mitol.payment_gateway.api"):
+        assert (
+            CyberSourcePaymentGateway().perform_processor_response_validation(
+                FakeRequest(payload, "POST")
+            )
+            is False
+        )
+
+    if reason:
+        assert reason in caplog.text
+    else:
+        assert not caplog.records
+    for value in ("ACCEPT", "REJECT", "mitxonline-dev-1", valid["signature"]):
+        assert value not in caplog.text
+
+
+@pytest.mark.parametrize("data", [["signature"], "signature", None])
+def test_cybersource_response_validation_rejects_non_object_body(caplog, data):
+    """A JSON body that is not an object fails validation instead of raising."""
+    with caplog.at_level(logging.WARNING, logger="mitol.payment_gateway.api"):
+        assert (
+            CyberSourcePaymentGateway().perform_processor_response_validation(
+                FakeRequest(data, "POST")
+            )
+            is False
+        )
+    assert "not an object" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "key, error",  # noqa: PT006
+    [
+        (None, AttributeError),
+        # What Python makes of a non-UTF-8 byte in an environment variable
+        ("abc\udcff", UnicodeEncodeError),
+    ],
+)
+def test_cybersource_response_validation_misconfigured_key_raises(settings, key, error):
+    """
+    An unset or unencodable security key is a misconfiguration, so it raises
+    rather than rejecting every response as forged. The exception types are
+    incidental; the contract is only that validation doesn't return False.
+    """
+    payload = _signed_response_payload()
+    settings.MITOL_PAYMENT_GATEWAY_CYBERSOURCE_SECURITY_KEY = key
+
+    with pytest.raises(error):
+        CyberSourcePaymentGateway().perform_processor_response_validation(
+            FakeRequest(payload, "POST")
+        )
 
 
 @pytest.mark.parametrize(
