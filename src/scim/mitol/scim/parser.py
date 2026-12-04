@@ -216,3 +216,7 @@ Filters <<= (
     (FilterExpr + (LogicalOperator + FilterExpr)[...])
     + _tag_term_type(TermType.filters)
 )
+# parse_string expands tabs to spaces by default, which would change a quoted
+# value before it is decoded. Kept, a raw tab reaches json.loads, which rejects
+# it as an unescaped control character.
+Filters.parse_with_tabs()
