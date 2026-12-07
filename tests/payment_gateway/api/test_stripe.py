@@ -1,12 +1,15 @@
 """Tests for the Stripe Payment Gateway"""
 
+import json
 import logging
+import sys
 from dataclasses import asdict
 from decimal import Decimal
 
 import faker
 import pytest
 import stripe
+from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponse
 from django.test import RequestFactory, override_settings
 from django.urls import path, resolve
@@ -20,10 +23,12 @@ from mitol.payment_gateway.exceptions import (
 )
 from mitol.payment_gateway.factories import (
     StripeCheckoutSessionWithPIEventFactory,
+    StripePaymentMethodTypeFactory,
     StripeSimpleCheckoutSessionFactory,
     StripeWebhookSecretRouteFactory,
 )
 from mitol.payment_gateway.fixtures import stripe_event
+from mitol.payment_gateway.models import PaymentMethodType, StripePaymentMethodType
 
 FAKE = faker.Factory.create()
 pytestmark = [pytest.mark.django_db]
@@ -70,17 +75,29 @@ def stripe_gateway():
     return api.PaymentGateway.get_gateway_class(constants.MITOL_PAYMENT_GATEWAY_STRIPE)
 
 
-def test_start_payment(mocker):
+@pytest.mark.parametrize(
+    ("enable_payment_method_types", "include_custom"),
+    [(True, True), (True, False), (False, True)],
+)
+def test_start_payment(mocker, settings, enable_payment_method_types, include_custom):
     """
     Test that calling start_payment generates the proper payload for Stripe.
 
     This should exercise the order payload generation code, ensure the gateway
     API is calling the proper Stripe API, and check to make sure the returned
-    data has the correct return type.
+    data has the correct return type. The preview API version should only be
+    requested if the session includes custom payment method types.
     """
 
     receipt_url = FAKE.url()
     cancel_url = FAKE.url()
+
+    settings.MITOL_PAYMENT_GATEWAY_STRIPE_ENABLE_PAYMENT_METHOD_TYPES = (
+        enable_payment_method_types
+    )
+    settings.MITOL_PAYMENT_GATEWAY_STRIPE_PREVIEW_API_VERSION = "2026-01-28.preview"
+    custom_method = StripePaymentMethodTypeFactory.create(is_default=include_custom)
+    builtin_method = StripePaymentMethodTypeFactory.create(builtin=True)
 
     order = OrderFactory.create()
     item = CartItemFactory.create()
@@ -114,6 +131,12 @@ def test_start_payment(mocker):
         "metadata": {},
     }
 
+    use_preview = enable_payment_method_types and include_custom
+    if use_preview:
+        stripe_session_data["custom_payment_method_types"] = [custom_method.stripe_id]
+    if enable_payment_method_types:
+        stripe_session_data["allowed_payment_method_types"] = [builtin_method.stripe_id]
+
     mocked_stripe_session_create = mocker.patch(
         "stripe.checkout._session_service.SessionService.create",
         side_effect=lambda *_, **__: MockCheckoutSession(),
@@ -125,7 +148,33 @@ def test_start_payment(mocker):
 
     assert "method" in result
     assert result["method"] == "GET"
-    mocked_stripe_session_create.assert_called_with(stripe_session_data)
+    if use_preview:
+        mocked_stripe_session_create.assert_called_with(
+            stripe_session_data, options={"stripe_version": "2026-01-28.preview"}
+        )
+    else:
+        mocked_stripe_session_create.assert_called_with(stripe_session_data)
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ("2026-01-28.preview", "2026-01-28.preview"),
+        (None, "2026-08-26.preview"),
+        ("", "2026-08-26.preview"),
+    ],
+)
+def test_get_preview_api_version(
+    mocker, settings, stripe_gateway, configured, expected
+):
+    """Test the preview API version uses the setting, or the SDK version date."""
+
+    settings.MITOL_PAYMENT_GATEWAY_STRIPE_PREVIEW_API_VERSION = configured
+    mocker.patch("stripe._api_version._ApiVersion.CURRENT", "2026-08-26.dahlia")
+    # StripeClient ignores the module-level version, so this shouldn't either.
+    mocker.patch("stripe.api_version", "2024-06-20")
+
+    assert stripe_gateway._get_preview_api_version() == expected  # noqa: SLF001
 
 
 def _setup_webhook_test(mocker):
@@ -607,3 +656,175 @@ def test_checkout_session_status_calculation(  # noqa: PLR0913, PLR0917
 
     mocked_cs_v1_retrieve.assert_called()
     assert calculated_status.status == expected_status
+
+
+@pytest.fixture
+def payment_method_types_enabled(settings):
+    """Enable payment method types for the Stripe gateway."""
+
+    settings.MITOL_PAYMENT_GATEWAY_STRIPE_ENABLE_PAYMENT_METHOD_TYPES = True
+
+
+@pytest.mark.usefixtures("payment_method_types_enabled")
+def test_payment_method_types_defaults(stripe_gateway):
+    """Test that only default Stripe payment method types are used by default."""
+
+    custom = StripePaymentMethodTypeFactory.create_batch(2)
+    builtin = StripePaymentMethodTypeFactory.create(
+        builtin=True, gateway_data={"type": "builtin", "id": "card"}
+    )
+    StripePaymentMethodTypeFactory.create(is_default=False)
+    PaymentMethodType.objects.create(
+        name="not stripe",
+        gateway=constants.MITOL_PAYMENT_GATEWAY_CYBERSOURCE,
+        gateway_data={"type": "custom", "id": "cpmt_cybersource"},
+        is_default=True,
+    )
+
+    pmts = stripe_gateway._generate_payment_method_types(None)  # noqa: SLF001
+
+    assert sorted(pmts["custom_payment_method_types"]) == sorted(
+        method.stripe_id for method in custom
+    )
+    assert pmts["allowed_payment_method_types"] == [
+        builtin.stripe_id,
+    ]
+    assert isinstance(
+        json.loads(json.dumps(pmts["allowed_payment_method_types"])), list
+    )
+    assert isinstance(json.loads(json.dumps(pmts["custom_payment_method_types"])), list)
+
+
+@pytest.mark.usefixtures("payment_method_types_enabled")
+def test_payment_method_types_empty_list(stripe_gateway):
+    """Test that an empty list adds no payment method types, even with defaults."""
+
+    StripePaymentMethodTypeFactory.create()
+
+    assert stripe_gateway._generate_payment_method_types([]) == {}  # noqa: SLF001
+
+
+@pytest.mark.usefixtures("payment_method_types_enabled")
+def test_payment_method_types_no_defaults(stripe_gateway):
+    """Test that nothing is added if there are no default payment method types."""
+
+    StripePaymentMethodTypeFactory.create(is_default=False)
+
+    assert stripe_gateway._generate_payment_method_types(None) == {}  # noqa: SLF001
+
+
+@pytest.mark.usefixtures("payment_method_types_enabled")
+def test_payment_method_types_explicit(stripe_gateway):
+    """Test an explicit list of objects and IDs, which ignores the defaults."""
+
+    StripePaymentMethodTypeFactory.create()
+    custom = StripePaymentMethodTypeFactory.create(is_default=False)
+
+    result = stripe_gateway._generate_payment_method_types(  # noqa: SLF001
+        [custom, "cpmt_explicit", "card", custom.stripe_id, "card"]
+    )
+
+    assert sorted(result["custom_payment_method_types"]) == sorted(
+        [custom.stripe_id, "cpmt_explicit"]
+    )
+    assert result["allowed_payment_method_types"] == ["card"]
+
+
+@pytest.mark.usefixtures("payment_method_types_enabled")
+@pytest.mark.parametrize(
+    "gateway_data",
+    [
+        {},
+        {"type": "custom"},
+        {"type": "nope", "id": "cpmt_abc"},
+        {"id": "card"},
+        {"type": "custom", "id": 123},
+        {"type": "custom", "id": "paypal"},
+        "cpmt_abc",
+        ["cpmt_abc"],
+    ],
+)
+def test_payment_method_types_bad_data(stripe_gateway, caplog, gateway_data):
+    """Test that payment method types with bad gateway data are skipped."""
+
+    good = StripePaymentMethodTypeFactory.create()
+    StripePaymentMethodTypeFactory.create(gateway_data=gateway_data)
+
+    with caplog.at_level(logging.WARNING):
+        result = stripe_gateway._generate_payment_method_types(None)  # noqa: SLF001
+
+    assert result == {
+        "custom_payment_method_types": [
+            good.stripe_id,
+        ]
+    }
+    assert "invalid gateway data" in caplog.text
+
+
+@pytest.mark.usefixtures("payment_method_types_enabled")
+def test_payment_method_types_bad_type(stripe_gateway):
+    """Test that unsupported list items raise an error."""
+
+    with pytest.raises(TypeError):
+        stripe_gateway._generate_payment_method_types([1])  # noqa: SLF001
+
+
+def test_payment_method_types_disabled(stripe_gateway, settings, caplog):
+    """Test that nothing is added when payment method types are disabled."""
+
+    settings.MITOL_PAYMENT_GATEWAY_STRIPE_ENABLE_PAYMENT_METHOD_TYPES = False
+    method = StripePaymentMethodTypeFactory.create()
+
+    assert stripe_gateway._generate_payment_method_types(None) == {}  # noqa: SLF001
+    assert not caplog.text
+
+    with caplog.at_level(logging.WARNING):
+        assert stripe_gateway._generate_payment_method_types([method]) == {}  # noqa: SLF001
+
+    assert "ignoring" in caplog.text
+
+
+def test_invalid_gateway_data_raises():
+    """Test that we get an error if the gateway data is invalid (i.e. not a dict)"""
+
+    new_type = StripePaymentMethodType()
+
+    assert new_type._gateway_data_dict == {}  # noqa: SLF001
+
+    new_type.stripe_type = "builtin"
+    # The id isn't validated for builtin against the actual types Stripe
+    # allows.
+    new_type.stripe_id = "fancy-card"
+    new_type.save()
+
+    new_type.gateway_data = ""
+
+    with pytest.raises(TypeError) as exc:
+        _ = new_type._gateway_data_dict  # noqa: SLF001
+
+    assert "Invalid gateway data" in str(exc)
+
+
+@pytest.mark.parametrize("configured", ["2026-08-26.dahlia", "2026-08-26"])
+def test_get_preview_api_version_not_preview(settings, configured):
+    """Test that a version that isn't a .preview version fails at gateway init."""
+
+    settings.MITOL_PAYMENT_GATEWAY_STRIPE_PREVIEW_API_VERSION = configured
+
+    with pytest.raises(ImproperlyConfigured, match="PREVIEW_API_VERSION"):
+        api.PaymentGateway.get_gateway_class(constants.MITOL_PAYMENT_GATEWAY_STRIPE)
+
+    with pytest.raises(ImproperlyConfigured, match="PREVIEW_API_VERSION"):
+        api.StripePaymentGateway._get_preview_api_version()  # noqa: SLF001
+
+
+def test_get_preview_api_version_private_module_missing(
+    mocker, settings, stripe_gateway
+):
+    """Test the fallback uses stripe.api_version if the SDK internals move."""
+
+    settings.MITOL_PAYMENT_GATEWAY_STRIPE_PREVIEW_API_VERSION = None
+    mocker.patch.dict(sys.modules, {"stripe._api_version": None})
+    mocker.patch("stripe.api_version", "2026-01-28.clover")
+
+    assert stripe_gateway._get_preview_api_version() == "2026-01-28.preview"  # noqa: SLF001

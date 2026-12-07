@@ -20,6 +20,19 @@ APISIX maintains its own routing configuration to determine what should service 
 
 Setting this up correctly is critical to making your app work properly using `apigateway`. Read through the `README-routing.md` for details and an example APISIX routing configuration.
 
+### What the Gateway Sends, and What to Trust
+
+On the APISIX gateway that ol-infrastructure runs, every request has client-supplied `X-Userinfo`, `X-ID-Token`, `X-Raw-ID-Token` and `X-Refresh-Token` removed before the matched route's own plugins run (the `identity-header-strip` global rule, list in `GATEWAY_IDENTITY_HEADERS`). The route's `openid-connect` plugin then attaches its own, as configured by `OLApisixOIDCConfig`. An app may rely on the following, and on nothing else:
+
+- `X-Userinfo` is the only identity header this library reads (`MITOL_APIGATEWAY_USERINFO_HEADER_NAME`). It is base64-encoded JSON: the Keycloak userinfo for the session, as of the user's last login.
+- `sub` is the identity key. `MITOL_APIGATEWAY_USERINFO_ID_FIELD` names it in the userinfo, and `MITOL_APIGATEWAY_USER_LOOKUP_FIELD` names the user model field it is matched against (default `global_id`). Email and username can change in Keycloak, so they are not identity.
+- `organization` is the B2B claim: the Keycloak organizations the user belonged to at login. This library doesn't read it; apps that need it read it from the decoded userinfo (e.g. MITx Online's `ApisixRemoteUserOrgBackend`).
+- `X-ID-Token` is absent unless the app's ol-infrastructure stack opts in with `oidc_set_id_token_header` on its `OLApisixOIDCConfig`. `X-Access-Token` likewise needs `oidc_set_access_token_header`, and is only gateway-set on a route that carries `openid-connect` (see below). A route can also set the plugin's own `set_id_token_header` or `set_access_token_header` straight on its `openid-connect` plugin config without going through `OLApisixOIDCConfig`, as `ol_analytics_api` and `marimo_data` do for the access token. An app that starts reading either header has to add the opt-in in the same change, or the header never arrives.
+
+`X-Access-Token` and `Authorization` are not in the global strip list, because some services take them from clients as their own credentials (e.g. Tika's shared secret in `X-Access-Token`). On a route with `openid-connect`, the plugin clears a client's `X-Access-Token` and sets it again only when the route opts in. On a route without `openid-connect`, a client's `X-Access-Token` reaches the app unchanged. So read `X-Access-Token` as a gateway-issued token only on routes protected by `openid-connect` that opt in to it, and never treat `Authorization` as an identity the gateway vouches for.
+
+The plugin clears only the dash spelling, though, so a client's `X_Access_Token` gets past it, and nginx forwards it because APISIX runs with `underscores_in_headers on`. Django's ASGI handler and gunicorn 22.0+ (with its default `header_map`) drop a header with an underscore in its name, but a server that maps it onto `HTTP_X_ACCESS_TOKEN` hands the app the client's value under the same key it reads the gateway's from. A route whose app relies on the gateway's access token should also remove `X_Access_Token` itself, as `marimo_data`'s published routes do with `proxy-rewrite`. The global strip rule already clears every dash and underscore spelling of the four headers it covers.
+
 ### App Configuration
 
 The `apigateway` app needs to be added to the `INSTALLED_APPS` in your Django project:
