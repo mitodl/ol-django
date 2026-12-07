@@ -289,12 +289,12 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
         See MITOL_APIGATEWAY_USERINFO_MODEL_MAP in settings.py for the mapping.
         See also the flags above to configure when this updates the user object.
 
-        A field whose header key is absent from the userinfo is left as it is,
-        and a model is only written when a mapped value differs from what it
-        holds. With MITOL_APIGATEWAY_USERINFO_UPDATE on this runs on every
-        request, so an unconditional save would put the app's whole request
-        volume onto the users table, and a full-row save would overwrite
-        concurrent writes to columns the map doesn't cover.
+        A field whose header key is absent from the userinfo is left as it is
+        on an existing row, and a model is only written when a mapped value
+        differs from what it holds. With MITOL_APIGATEWAY_USERINFO_UPDATE on
+        this runs on every request, so an unconditional save would put the
+        app's whole request volume onto the users table, and a full-row save
+        would overwrite concurrent writes to columns the map doesn't cover.
         """
 
         if not created and not self.update_known_user:
