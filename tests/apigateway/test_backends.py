@@ -658,6 +658,40 @@ def test_configure_user_settable_property_saves_its_columns(settings, monkeypatc
     assert (test_user.first_name, test_user.last_name) == ("Mary", "Smith")
 
 
+@pytest.mark.parametrize(
+    ("first_name", "last_name", "expected"),
+    [
+        ("", "", ("Mary", "Smith")),
+        ("Old", "Name", ("Old", "Name")),
+    ],
+)
+@pytest.mark.django_db
+def test_configure_user_tuple_mapped_settable_property(
+    settings, monkeypatch, first_name, last_name, expected
+):
+    """
+    A ("prop", False) entry fills a settable property only while it is unset.
+
+    Unset means what the getter returns on a new instance, as get_default()
+    means for a concrete field.
+    """
+    monkeypatch.setattr(
+        User, "display_name", property(_display_name, _set_display_name), raising=False
+    )
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {"name": ("display_name", False)},
+        "additional_models": {},
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    test_user = SsoUserFactory.create(first_name=first_name, last_name=last_name)
+    request = _userinfo_request({"sub": test_user.global_id, "name": "Mary Smith"})
+
+    ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
+
+    test_user.refresh_from_db()
+    assert (test_user.first_name, test_user.last_name) == expected
+
+
 @pytest.mark.django_db
 def test_authenticate_creates_user_when_an_active_account_shares_the_email(settings):
     """An inactive match is not refused when an active account has the email too."""
