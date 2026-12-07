@@ -79,17 +79,21 @@ def _set_mapped_value(instance, name: str, value):
     setattr(instance, name, _field_value(instance.__class__, name, value))
 
 
-def _unset_value(name: str):
+def _is_unset(user, name: str) -> bool:
     """
-    Return the value a mapped user field holds before anything sets it.
+    Return whether a mapped user field has not been set yet.
 
-    For a concrete field that is its default. A settable property has no
-    field, so it is what the getter returns on a new instance.
+    A concrete field is unset while it holds its default. A settable property
+    has no default, so it is unset while it returns None or a blank string.
+    Its getter is only read on this user: one that reads a relation would
+    raise on an unsaved instance.
     """
+    value = getattr(user, name)
     try:
-        return User._meta.get_field(name).get_default()  # noqa: SLF001
+        field = User._meta.get_field(name)  # noqa: SLF001
     except FieldDoesNotExist:
-        return getattr(User(), name)
+        return value is None or (isinstance(value, str) and not value.strip())
+    return value == field.get_default()
 
 
 def _column_values(instance) -> dict:
@@ -443,9 +447,7 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
             if isinstance(model_field, tuple):
                 # A tuple carries a flag: when False, only fill in an unset value.
                 field_name, override = model_field
-                if not override and getattr(user, field_name) != _unset_value(
-                    field_name
-                ):
+                if not override and not _is_unset(user, field_name):
                     continue
             else:
                 field_name = model_field

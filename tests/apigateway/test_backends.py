@@ -672,8 +672,8 @@ def test_configure_user_tuple_mapped_settable_property(
     """
     A ("prop", False) entry fills a settable property only while it is unset.
 
-    Unset means what the getter returns on a new instance, as get_default()
-    means for a concrete field.
+    Unset means the getter returns None or a blank string; with both name
+    columns empty this one returns " ".
     """
     monkeypatch.setattr(
         User, "display_name", property(_display_name, _set_display_name), raising=False
@@ -690,6 +690,34 @@ def test_configure_user_tuple_mapped_settable_property(
 
     test_user.refresh_from_db()
     assert (test_user.first_name, test_user.last_name) == expected
+
+
+def _group_label(user):
+    """Read a relation, as a getter can only do on a saved user."""
+    return user.first_name if user.groups.exists() else ""
+
+
+@pytest.mark.django_db
+def test_configure_user_tuple_mapped_property_reading_a_relation(settings, monkeypatch):
+    """The unset check reads the getter on this user, not on an unsaved one."""
+    monkeypatch.setattr(
+        User,
+        "group_label",
+        property(_group_label, lambda user, value: setattr(user, "first_name", value)),
+        raising=False,
+    )
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {"name": ("group_label", False)},
+        "additional_models": {},
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    test_user = SsoUserFactory.create(first_name="")
+    request = _userinfo_request({"sub": test_user.global_id, "name": "Mary"})
+
+    ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
+
+    test_user.refresh_from_db()
+    assert test_user.first_name == "Mary"
 
 
 @pytest.mark.django_db
