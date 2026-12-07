@@ -567,6 +567,34 @@ def test_authenticate_refuses_inactive_email_when_email_is_the_lookup_field(
 
 
 @pytest.mark.django_db
+def test_authenticate_creates_user_with_tuple_mapped_field_in_one_insert(settings):
+    """A tuple entry, e.g. ("first_name", False), is part of the INSERT too."""
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {
+            "email": "email",
+            "preferred_username": "username",
+            "name": ("first_name", False),
+        },
+        "additional_models": {},
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_CREATE = True
+    _, user_info = generate_fake_apisix_payload()
+    request = _userinfo_request({**user_info, "name": "Mary"})
+
+    with CaptureQueriesContext(connection) as queries:
+        result = ApisixRemoteUserBackend().authenticate(
+            request, remote_user=user_info["sub"]
+        )
+
+    assert result.first_name == "Mary"
+    assert not [
+        update
+        for update in _user_updates(queries.captured_queries)
+        if '"first_name"' in update
+    ]
+
+
+@pytest.mark.django_db
 def test_authenticate_creates_user_with_settable_property_in_one_insert(
     settings, monkeypatch
 ):
