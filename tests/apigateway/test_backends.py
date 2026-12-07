@@ -353,6 +353,22 @@ def test_authenticate_known_identity_unaffected_by_inactive_email(settings):
     assert result == test_user
 
 
+@pytest.mark.django_db
+def test_authenticate_known_identity_whose_header_email_is_inactive_only(settings):
+    """A known identity is found before the inactive-email check runs."""
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = False
+    SsoUserFactory.create(is_active=False, email="Old@Example.com", username="retired")
+    test_user = SsoUserFactory.create(email="current@example.com")
+    _, user_info = generate_fake_apisix_payload(user=test_user)
+    request = _userinfo_request({**user_info, "email": "old@example.com"})
+
+    result = ApisixRemoteUserBackend().authenticate(
+        request, remote_user=test_user.global_id
+    )
+
+    assert result == test_user
+
+
 @pytest.fixture
 def profile_map(settings):
     """Map country_code and email_optin onto users.UserProfile."""
