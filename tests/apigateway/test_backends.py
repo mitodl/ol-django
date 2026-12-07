@@ -411,8 +411,13 @@ def test_configure_user_additional_model_updates_changed_field():
     _, user_info = generate_fake_apisix_payload(user=test_user)
     request = _userinfo_request({**user_info, "country_code": "CA"})
 
-    ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
+    with CaptureQueriesContext(connection) as queries:
+        ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
 
+    [update] = _profile_updates(queries.captured_queries)
+    assert '"country_code"' in update
+    assert '"updated_on"' in update
+    assert '"email_optin"' not in update
     profile = UserProfile.objects.get(user=test_user)
     assert profile.country_code == "CA"
     assert profile.email_optin is True
