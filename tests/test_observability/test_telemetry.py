@@ -437,3 +437,65 @@ def test_metrics_failure_does_not_stop_the_service_starting(monkeypatch):
         ),
     ):
         assert configure_opentelemetry() is not None
+
+
+def test_instance_id_extends_the_environment_id_with_the_pid(monkeypatch):
+    """Workers in one pod share OTEL_RESOURCE_ATTRIBUTES; the pid tells them apart."""
+    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "service.instance.id=web-abc")
+    monkeypatch.setattr(telemetry_module.os, "getpid", lambda: 42)
+
+    resource = telemetry_module._get_resource()  # noqa: SLF001
+
+    assert resource.attributes["service.instance.id"] == "web-abc-42"
+
+
+def test_instance_id_keeps_the_sdk_default_when_the_environment_sets_none(
+    monkeypatch,
+):
+    """opentelemetry-sdk >= 1.44 supplies a random id; it is kept, plus the pid."""
+    monkeypatch.delenv("OTEL_RESOURCE_ATTRIBUTES", raising=False)
+    monkeypatch.setenv("KUBERNETES_POD_NAME", "web-def")
+    monkeypatch.setattr(telemetry_module.os, "getpid", lambda: 7)
+
+    instance_id = telemetry_module._get_resource().attributes["service.instance.id"]  # noqa: SLF001
+
+    assert instance_id.endswith("-7")
+    assert instance_id != "web-def-7"
+
+
+@pytest.mark.parametrize(
+    ("pod_name", "expected"),
+    [("web-def", "web-def-9"), (None, "laptop-9")],
+)
+def test_instance_id_falls_back_when_the_sdk_supplies_none(
+    monkeypatch, pod_name, expected
+):
+    """SDKs before 1.44 set no default id; the pod name, then the hostname, stand in."""
+    monkeypatch.delenv("OTEL_RESOURCE_ATTRIBUTES", raising=False)
+    if pod_name:
+        monkeypatch.setenv("KUBERNETES_POD_NAME", pod_name)
+    else:
+        monkeypatch.delenv("KUBERNETES_POD_NAME", raising=False)
+    monkeypatch.setattr(
+        telemetry_module.Resource,
+        "create",
+        staticmethod(telemetry_module.Resource),
+    )
+    monkeypatch.setattr(telemetry_module.socket, "gethostname", lambda: "laptop")
+    monkeypatch.setattr(telemetry_module.os, "getpid", lambda: 9)
+
+    resource = telemetry_module._get_resource()  # noqa: SLF001
+
+    assert resource.attributes["service.instance.id"] == expected
+
+
+def test_instance_id_differs_between_processes(monkeypatch):
+    """The failure mode this guards: two workers exporting one series."""
+    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "service.instance.id=web-abc")
+    pids = (100, 101)
+    ids = set()
+    for pid in pids:
+        monkeypatch.setattr(telemetry_module.os, "getpid", lambda pid=pid: pid)
+        ids.add(telemetry_module._get_resource().attributes["service.instance.id"])  # noqa: SLF001
+
+    assert len(ids) == len(pids)
