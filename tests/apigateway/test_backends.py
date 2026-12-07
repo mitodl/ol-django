@@ -550,11 +550,17 @@ def test_authenticate_creates_user_with_settable_property_in_one_insert(
     settings, monkeypatch
 ):
     """A mapped settable property is part of the INSERT, not a second save."""
+    # Options caches the model's property names on first use. Read the cache
+    # before adding the property, so teardown restores it without display_name.
+    property_names = User._meta._property_names  # noqa: SLF001
+    monkeypatch.setitem(
+        User._meta.__dict__,  # noqa: SLF001
+        "_property_names",
+        frozenset({*property_names, "display_name"}),
+    )
     monkeypatch.setattr(
         User, "display_name", property(_display_name, _set_display_name), raising=False
     )
-    # Options caches the model's property names on first use.
-    monkeypatch.delitem(User._meta.__dict__, "_property_names", raising=False)  # noqa: SLF001
     settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
         "user_fields": {
             "email": "email",
