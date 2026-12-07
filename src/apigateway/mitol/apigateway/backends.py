@@ -9,6 +9,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.backends import RemoteUserBackend
 from django.contrib.auth.hashers import make_password
+from django.core.exceptions import FieldDoesNotExist
 from django.db import transaction
 from django.db.models.functions import Lower
 from mitol.apigateway.api import decode_x_header
@@ -37,6 +38,23 @@ def _save_changed(instance, changed: list[str]):
         if getattr(field, "auto_now", False) and field.attname not in changed
     ]
     instance.save(update_fields=[*changed, *auto_now])
+
+
+def _set_mapped_value(instance, name: str, value):
+    """
+    Set a mapped header value, converted to the concrete field's type.
+
+    A header 123 for a CharField holding "123" then compares equal and doesn't
+    write. A settable property has no field to convert with and gets the value
+    as given.
+
+    :raises ValidationError: if the field can't convert the value
+    """
+    with contextlib.suppress(FieldDoesNotExist):
+        field = instance._meta.get_field(name)  # noqa: SLF001
+        if field.concrete:
+            value = field.to_python(value)
+    setattr(instance, name, value)
 
 
 def _column_values(instance) -> dict:
@@ -339,7 +357,7 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
             else:
                 field_name = model_field
 
-            setattr(user, field_name, value)
+            _set_mapped_value(user, field_name, value)
 
         changed = _save_changed_columns(user, before)
         if changed:
@@ -371,7 +389,9 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
             before = _column_values(addl_model)
             for header_field, model_field, _ in field_specs:
                 if header_field in decoded_headers:
-                    setattr(addl_model, model_field, decoded_headers[header_field])
+                    _set_mapped_value(
+                        addl_model, model_field, decoded_headers[header_field]
+                    )
             changed = _save_changed_columns(addl_model, before)
             if changed:
                 log.debug(

@@ -9,6 +9,7 @@ from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import is_password_usable
 from django.db import connection
+from django.db.models.signals import post_save
 from django.test.utils import CaptureQueriesContext
 from main.utils import generate_apisix_request, generate_fake_apisix_payload
 from mitol.apigateway.backends import (
@@ -275,6 +276,58 @@ def test_configure_user_updates_only_changed_columns(settings):
     test_user.refresh_from_db()
     assert test_user.email == "changed@example.com"
     assert test_user.updated_on > updated_on
+
+
+@pytest.mark.django_db
+def test_configure_user_compares_header_values_as_the_field_type(settings):
+    """A header 123 for a CharField holding "123" writes nothing and sends no signal."""
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {"given_name": "first_name"},
+        "additional_models": {},
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    test_user = SsoUserFactory.create(first_name="123")
+    request = _userinfo_request({"sub": test_user.global_id, "given_name": 123})
+    saves = []
+
+    def record_save(sender, instance, **kwargs):  # noqa: ARG001
+        saves.append(instance)
+
+    post_save.connect(record_save, sender=User)
+    try:
+        with CaptureQueriesContext(connection) as queries:
+            ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
+    finally:
+        post_save.disconnect(record_save, sender=User)
+
+    assert _user_updates(queries.captured_queries) == []
+    assert saves == []
+
+
+@pytest.mark.django_db
+def test_authenticate_refuses_an_unconvertible_header_value(settings, caplog):
+    """A header value the field can't convert fails the login and is logged."""
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {},
+        "additional_models": {
+            "users.UserProfile": [("email_optin", "email_optin", False)],
+        },
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    test_user = SsoUserFactory.create()
+    UserProfile.objects.create(user=test_user, email_optin=True)
+    request = _userinfo_request(
+        {"sub": test_user.global_id, "email_optin": "not a boolean"}
+    )
+
+    result = ApisixRemoteUserBackend().authenticate(
+        request, remote_user=test_user.global_id
+    )
+
+    assert result is None
+    assert "Unable to authenticate api gateway user" in caplog.text
+    assert "ValidationError" in caplog.text
+    assert UserProfile.objects.get(user=test_user).email_optin is True
 
 
 @pytest.mark.django_db
