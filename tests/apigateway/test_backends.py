@@ -369,6 +369,21 @@ def test_authenticate_known_identity_whose_header_email_is_inactive_only(setting
     assert result == test_user
 
 
+@pytest.mark.django_db
+def test_authenticate_unknown_identity_with_a_non_string_email(settings):
+    """A non-string email claim skips the inactive-email check, not the login."""
+    settings.MITOL_APIGATEWAY_USERINFO_CREATE = True
+    _, user_info = generate_fake_apisix_payload()
+    request = _userinfo_request({**user_info, "email": ["someone@example.com"]})
+
+    result = ApisixRemoteUserBackend().authenticate(
+        request, remote_user=user_info["sub"]
+    )
+
+    assert result is not None
+    assert result.global_id == user_info["sub"]
+
+
 @pytest.fixture
 def profile_map(settings):
     """Map country_code and email_optin onto users.UserProfile."""
