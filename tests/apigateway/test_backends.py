@@ -218,6 +218,12 @@ def _user_updates(queries):
     return [q["sql"] for q in queries if q["sql"].startswith(f'UPDATE "{table}"')]
 
 
+def _profile_updates(queries):
+    """Return the UPDATE statements on the UserProfile table."""
+    table = UserProfile._meta.db_table  # noqa: SLF001
+    return [q["sql"] for q in queries if q["sql"].startswith(f'UPDATE "{table}"')]
+
+
 @pytest.mark.django_db
 def test_configure_user_skips_absent_header_keys(settings):
     """A mapped key missing from the userinfo leaves the field alone."""
@@ -410,6 +416,36 @@ def test_configure_user_additional_model_updates_changed_field():
     profile = UserProfile.objects.get(user=test_user)
     assert profile.country_code == "CA"
     assert profile.email_optin is True
+
+
+@pytest.mark.django_db
+def test_configure_user_additional_model_settable_property(settings, monkeypatch):
+    """A mapped settable property on a related model saves the column it set."""
+    monkeypatch.setattr(
+        UserProfile,
+        "country",
+        property(
+            lambda profile: profile.country_code,
+            lambda profile, value: setattr(profile, "country_code", value.upper()),
+        ),
+        raising=False,
+    )
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {},
+        "additional_models": {"users.UserProfile": [("country", "country", "")]},
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    test_user = SsoUserFactory.create()
+    UserProfile.objects.create(user=test_user, country_code="US", email_optin=True)
+    request = _userinfo_request({"sub": test_user.global_id, "country": "ca"})
+
+    with CaptureQueriesContext(connection) as queries:
+        ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
+
+    [update] = _profile_updates(queries.captured_queries)
+    assert '"country_code"' in update
+    assert '"email_optin"' not in update
+    assert UserProfile.objects.get(user=test_user).country_code == "CA"
 
 
 def _display_name(user):

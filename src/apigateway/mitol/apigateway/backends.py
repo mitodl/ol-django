@@ -39,6 +39,35 @@ def _save_changed(instance, changed: list[str]):
     instance.save(update_fields=[*changed, *auto_now])
 
 
+def _column_values(instance) -> dict:
+    """Return the instance's concrete column values, keyed by attname."""
+    return {
+        field.attname: getattr(instance, field.attname)
+        for field in instance._meta.concrete_fields  # noqa: SLF001
+    }
+
+
+def _save_changed_columns(instance, before: dict) -> list[str]:
+    """
+    Save the columns whose values differ from ``before``.
+
+    Comparing columns rather than mapped names lets a mapped settable property
+    save the columns it changed; update_fields accepts only concrete fields.
+
+    :param instance: the model instance after the mapped values were applied
+    :param before: the instance's column values from _column_values()
+    :returns: the attnames that changed and were saved
+    """
+    changed = [
+        column
+        for column, value in _column_values(instance).items()
+        if value != before[column]
+    ]
+    if changed:
+        _save_changed(instance, changed)
+    return changed
+
+
 class RemoteUserCustomFieldBackend(RemoteUserBackend):
     """
     RemoteUserBackend variant that allows the field for the lookup to be configured
@@ -295,8 +324,7 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
         saves the columns it changed, and one whose getter normalizes the value
         it was given doesn't write on every request.
         """
-        columns = [field.attname for field in User._meta.concrete_fields]  # noqa: SLF001
-        before = {column: getattr(user, column) for column in columns}
+        before = _column_values(user)
 
         for header_field, model_field in user_fields.items():
             if header_field not in decoded_headers:
@@ -313,11 +341,8 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
 
             setattr(user, field_name, value)
 
-        changed = [
-            column for column in columns if getattr(user, column) != before[column]
-        ]
+        changed = _save_changed_columns(user, before)
         if changed:
-            _save_changed(user, changed)
             log.debug("configure_user: Updated user %s fields %s", user, changed)
 
     def _sync_additional_models(self, user, additional_models, decoded_headers):
@@ -343,16 +368,12 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
                 )
                 continue
 
-            changed = []
+            before = _column_values(addl_model)
             for header_field, model_field, _ in field_specs:
-                if header_field not in decoded_headers:
-                    continue
-                value = decoded_headers[header_field]
-                if getattr(addl_model, model_field) != value:
-                    setattr(addl_model, model_field, value)
-                    changed.append(model_field)
+                if header_field in decoded_headers:
+                    setattr(addl_model, model_field, decoded_headers[header_field])
+            changed = _save_changed_columns(addl_model, before)
             if changed:
-                _save_changed(addl_model, changed)
                 log.debug(
                     "configure_user: Updated model %s: %s fields %s",
                     model_name,
