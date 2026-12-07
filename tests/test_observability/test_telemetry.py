@@ -1,5 +1,6 @@
 """Tests for mitol.observability.telemetry."""
 
+import os
 from unittest.mock import MagicMock, patch
 
 import mitol.observability.telemetry as telemetry_module
@@ -11,6 +12,7 @@ from mitol.observability.telemetry import (
     configure_opentelemetry,
     reset_configuration,
 )
+from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.util._once import Once
 
@@ -487,3 +489,34 @@ def test_instance_id_falls_back_when_the_sdk_supplies_none(
     resource = telemetry_module._get_resource()  # noqa: SLF001
 
     assert resource.attributes["service.instance.id"] == expected
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_forked_child_exports_its_own_instance_id(monkeypatch):
+    """Pre-fork servers configure once in the parent; the SDK must re-id each child.
+
+    This is the opentelemetry-sdk >= 1.44 behavior the package floor relies on:
+    a provider built before the fork has its resource re-detected in the child,
+    so a forked worker does not keep the parent's service.instance.id.
+    """
+    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "service.instance.id=web-abc")
+    provider = MeterProvider(resource=telemetry_module._get_resource())  # noqa: SLF001
+    parent_id = provider._sdk_config.resource.attributes["service.instance.id"]  # noqa: SLF001
+
+    read_fd, write_fd = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # child
+        os.close(read_fd)
+        child_id = provider._sdk_config.resource.attributes["service.instance.id"]  # noqa: SLF001
+        os.write(write_fd, child_id.encode())
+        os._exit(0)
+
+    os.close(write_fd)
+    with os.fdopen(read_fd) as pipe:
+        child_id = pipe.read()
+    os.waitpid(pid, 0)
+    provider.shutdown()
+
+    assert parent_id.startswith("web-abc-")
+    assert child_id
+    assert child_id != parent_id
