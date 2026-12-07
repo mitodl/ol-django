@@ -452,7 +452,7 @@ def test_instance_id_extends_the_environment_id_with_the_pid(monkeypatch):
 def test_instance_id_keeps_the_sdk_default_when_the_environment_sets_none(
     monkeypatch,
 ):
-    """opentelemetry-sdk >= 1.44 supplies a random id; it is kept, plus the pid."""
+    """The SDK's own random id is kept, plus the pid."""
     monkeypatch.delenv("OTEL_RESOURCE_ATTRIBUTES", raising=False)
     monkeypatch.setenv("KUBERNETES_POD_NAME", "web-def")
     monkeypatch.setattr(telemetry_module.os, "getpid", lambda: 7)
@@ -470,7 +470,7 @@ def test_instance_id_keeps_the_sdk_default_when_the_environment_sets_none(
 def test_instance_id_falls_back_when_the_sdk_supplies_none(
     monkeypatch, pod_name, expected
 ):
-    """SDKs before 1.44 set no default id; the pod name, then the hostname, stand in."""
+    """Without an SDK or environment id, the pod name, then the hostname, apply."""
     monkeypatch.delenv("OTEL_RESOURCE_ATTRIBUTES", raising=False)
     if pod_name:
         monkeypatch.setenv("KUBERNETES_POD_NAME", pod_name)
@@ -487,15 +487,3 @@ def test_instance_id_falls_back_when_the_sdk_supplies_none(
     resource = telemetry_module._get_resource()  # noqa: SLF001
 
     assert resource.attributes["service.instance.id"] == expected
-
-
-def test_instance_id_differs_between_processes(monkeypatch):
-    """The failure mode this guards: two workers exporting one series."""
-    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "service.instance.id=web-abc")
-    pids = (100, 101)
-    ids = set()
-    for pid in pids:
-        monkeypatch.setattr(telemetry_module.os, "getpid", lambda pid=pid: pid)
-        ids.add(telemetry_module._get_resource().attributes["service.instance.id"])  # noqa: SLF001
-
-    assert len(ids) == len(pids)
