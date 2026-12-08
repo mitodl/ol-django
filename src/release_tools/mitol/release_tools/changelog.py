@@ -56,15 +56,15 @@ def _echo_change(change: Diff):
 
 def _report_empty_fragments(app: App) -> bool:
     """Report an app's changelog fragments that have no content"""
+    # Parsed as scriv would collect it, so a fragment left as the template
+    # `changelog create` writes, all comments, counts as empty.
     with chdir(app.absolute_path):
         scriv = Scriv()
-        fragments = scriv.fragments_to_combine()
-        for fragment in fragments:
-            fragment.read()
-
-    empty_fragments = [
-        fragment for fragment in fragments if not fragment.content.strip()
-    ]
+        empty_fragments = [
+            fragment
+            for fragment in scriv.fragments_to_combine()
+            if not scriv.sections_from_fragment(fragment)
+        ]
 
     if not empty_fragments:
         return False
@@ -131,7 +131,7 @@ def check(ctx: Context, project: Project, base: str, target: str):
     for app in require_apps(project):
         changes = app.get_changes(base_commit=base_commit, target_commit=target_commit)
 
-        if changes.has_source_changes and not changes.has_changelogd_changes:
+        if changes.has_source_changes and not changes.has_entry_changes:
             echo(f"Changelog(s) are missing in {app.relative_path} for these changes:")
             for change in changes.source_changes:
                 _echo_change(change)
