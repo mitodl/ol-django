@@ -340,6 +340,26 @@ def test_authenticate_creates_user_from_a_header_needing_conversion(settings):
 
 
 @pytest.mark.django_db
+def test_configure_user_compares_related_header_values_as_the_field_type(settings):
+    """A header 12 for a related CharField holding "12" writes nothing."""
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {},
+        "additional_models": {
+            "users.UserProfile": [("country_code", "country_code", "")],
+        },
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    test_user = SsoUserFactory.create()
+    UserProfile.objects.create(user=test_user, country_code="12")
+    request = _userinfo_request({"sub": test_user.global_id, "country_code": 12})
+
+    with CaptureQueriesContext(connection) as queries:
+        ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
+
+    assert _profile_updates(queries.captured_queries) == []
+
+
+@pytest.mark.django_db
 def test_configure_user_compares_a_naive_datetime_header_as_aware(settings):
     """A naive datetime header equal to the stored value writes nothing."""
     settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
