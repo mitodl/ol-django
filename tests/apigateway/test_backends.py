@@ -843,25 +843,28 @@ def _failing_receiver(**kwargs):  # noqa: ARG001
 
 
 @pytest.mark.django_db
-def test_user_synced_receiver_error_does_not_fail_login(
-    synced_receiver, django_capture_on_commit_callbacks, caplog
+def test_user_synced_receiver_error_is_logged_and_later_receivers_run(
+    mocker, django_capture_on_commit_callbacks, caplog
 ):
-    """A receiver that raises is logged, and later receivers still run."""
+    """A receiver that raises is logged, and receivers after it still run."""
+    later_receiver = mocker.Mock()
+    # Connected in this order, so the failing receiver runs first.
     user_synced.connect(_failing_receiver, dispatch_uid="test_failing_receiver")
+    user_synced.connect(later_receiver, dispatch_uid="test_later_receiver")
     test_user = SsoUserFactory.create()
     payload, _ = generate_fake_apisix_payload(user=test_user)
     request = generate_apisix_request("request", payload)
 
     try:
         with django_capture_on_commit_callbacks(execute=True):
-            result = ApisixRemoteUserBackend().authenticate(
+            ApisixRemoteUserBackend().authenticate(
                 request, remote_user=test_user.global_id
             )
     finally:
         user_synced.disconnect(dispatch_uid="test_failing_receiver")
+        user_synced.disconnect(dispatch_uid="test_later_receiver")
 
-    assert result == test_user
-    synced_receiver.assert_called_once()
+    later_receiver.assert_called_once()
     assert "_failing_receiver" in caplog.text
     assert "crm down" in caplog.text
 

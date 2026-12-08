@@ -349,3 +349,28 @@ def test_middleware_sends_user_synced_before_the_view(mocker, settings, new_user
     assert seen_by_view == [1]
     assert receiver.call_args.kwargs["user"].global_id == user_info["sub"]
     assert receiver.call_args.kwargs["created"] is new_user
+
+
+def _failing_receiver(**kwargs):  # noqa: ARG001
+    """Fail as a receiver's network call would."""
+    msg = "crm down"
+    raise RuntimeError(msg)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_middleware_logs_in_despite_a_failing_user_synced_receiver(settings):
+    """A receiver that raises after the commit doesn't fail the login."""
+    settings.AUTHENTICATION_BACKENDS = [
+        "mitol.apigateway.backends.ApisixRemoteUserBackend",
+    ]
+    payload, user_info = generate_fake_apisix_payload()
+    request = generate_apisix_request("request", payload)
+
+    user_synced.connect(_failing_receiver, dispatch_uid="test_failing_receiver")
+    try:
+        ApisixUserMiddleware(lambda req: HttpResponse())(request)  # noqa: ARG005
+    finally:
+        user_synced.disconnect(dispatch_uid="test_failing_receiver")
+
+    assert request.user.is_authenticated
+    assert request.user.global_id == user_info["sub"]

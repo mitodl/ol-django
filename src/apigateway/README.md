@@ -150,7 +150,7 @@ from mitol.apigateway.signals import user_synced
 @receiver(user_synced)
 def on_user_synced(sender, request, user, decoded_headers, created, **kwargs):
     if created:
-        ...
+        ...  # e.g. record an account-created event
 ```
 
 The receiver gets:
@@ -162,7 +162,15 @@ The receiver gets:
 
 The signal is sent once the transaction the user was found, created or updated in has committed, so a receiver's network calls don't hold that transaction open and a receiver can't roll the user back. Under the middleware that is right after authentication, before the view runs, since `ATOMIC_REQUESTS` wraps only the view. If you call the backend inside your own transaction, it is sent when that commits, and not at all if it rolls back. A receiver that raises is logged by `send_robust()` and doesn't fail the login.
 
-The middleware authenticates every request that carries the userinfo header, so the signal is sent on every such request, not only at login, and whether or not `MITOL_APIGATEWAY_USERINFO_UPDATE` is on. Receivers should be cheap when there's nothing to do, and should check `created` or compare against what they stored before doing work. It isn't sent for a user who isn't allowed to authenticate (e.g. an inactive one).
+The middleware authenticates every request that carries the userinfo header, so the signal is sent on every such request, not only at login, and whether or not `MITOL_APIGATEWAY_USERINFO_UPDATE` is on. Receivers should be cheap when there's nothing to do. It isn't sent for a user who isn't allowed to authenticate (e.g. an inactive one).
+
+Some things to keep in mind when writing a receiver:
+
+- On a fresh login it runs before the middleware logs the user in, so `request.user` and `request.session` still belong to the previous (usually anonymous) user. Use the `user` argument.
+- `created` is `True` on one request only, and a receiver that raised then isn't called again with it. Key setup the user can't do without (e.g. a profile row) on what is stored, not on `created`, so a failed first attempt is repaired on a later request.
+- `sender` is the backend class in `AUTHENTICATION_BACKENDS`, and Django matches it exactly, so `sender=ApisixRemoteUserBackend` doesn't match a subclass. Connect without `sender` unless you mean to pick one backend.
+- For a Channels connection `request` is the scope dict, which has no `META`.
+- A plain `@pytest.mark.django_db` test never commits, so receivers don't run. Use `django_capture_on_commit_callbacks(execute=True)` or `django_db(transaction=True)` in tests that check a receiver's effect.
 
 ### Logging Out and User Sessions
 
