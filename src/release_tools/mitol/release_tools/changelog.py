@@ -10,8 +10,10 @@ from mitol.release_tools.apps import App, require_apps
 from mitol.release_tools.changes import Changes
 from mitol.release_tools.decorators import app_option, pass_app, pass_project
 from mitol.release_tools.project import Project
+from scriv.changelog import Fragment
 from scriv.collect import collect
 from scriv.create import create
+from scriv.format import SectionDict
 from scriv.scriv import Scriv
 
 
@@ -54,6 +56,20 @@ def _echo_change(change: Diff):
     echo(indent(" ".join(line), "\t"))
 
 
+def _fragment_sections(scriv: Scriv, fragment: Fragment) -> SectionDict:
+    """Return a fragment's sections, or none if scriv can't parse it
+
+    scriv's reStructuredText parser asserts on headings it doesn't support, and
+    `scriv collect` would fail on the same fragment, so it's reported here by
+    path rather than as a traceback.
+    """
+    try:
+        return scriv.sections_from_fragment(fragment)
+    except AssertionError:
+        echo(f"Changelog fragment {fragment.path} could not be parsed by scriv.")
+        return {}
+
+
 def _report_empty_fragments(app: App) -> bool:
     """Report an app's changelog fragments that have no content"""
     # Parsed as scriv would collect it, so a fragment left as the template
@@ -63,7 +79,7 @@ def _report_empty_fragments(app: App) -> bool:
         empty_fragments = [
             fragment
             for fragment in scriv.fragments_to_combine()
-            if not scriv.sections_from_fragment(fragment)
+            if not _fragment_sections(scriv, fragment)
         ]
 
     if not empty_fragments:

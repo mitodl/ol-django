@@ -96,3 +96,34 @@ def test_an_unedited_template_is_empty(repo_root, alpha):
     assert result.exit_code == 1
     assert "have no content" in result.output
     assert "20260102_api.md" in result.output
+
+
+def test_renaming_a_fragment_is_not_an_entry(repo_root, alpha):
+    """Git reports a pure move as a rename, not a delete and an add"""
+
+    def change():
+        edit_code(alpha)
+        changelog_d = alpha / "changelog.d"
+        (changelog_d / "20260101_existing.md").rename(changelog_d / "20260102_api.md")
+
+    result = check_after(repo_root, change)
+
+    assert result.exit_code == 1
+    assert "Changelog(s) are missing" in result.output
+
+
+def test_an_unparseable_fragment_is_reported(repo_root, alpha):
+    """Scriv's rst parser asserts on unsupported headings; report the file instead"""
+
+    def change():
+        edit_code(alpha)
+        write(
+            alpha / "changelog.d" / "20260102_api.rst",
+            "Title\n=====\nSub\n-----\nbody\n=====\n",
+        )
+
+    result = check_after(repo_root, change)
+
+    assert result.exit_code == 1
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "20260102_api.rst could not be parsed" in result.output

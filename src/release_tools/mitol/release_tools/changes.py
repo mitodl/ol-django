@@ -52,15 +52,17 @@ class Changes:
         """
         Changelog fragment changes that count as a change's changelog entry.
 
-        Deleting a fragment counts only alongside a change to CHANGELOG.md,
-        which is a release collecting its fragments. Otherwise a code change
-        that deletes someone else's fragment would pass with no entry of its own.
+        Deleting or renaming a fragment counts only alongside a change to
+        CHANGELOG.md, which is a release collecting its fragments. Otherwise a
+        code change could pass by deleting or renaming someone else's fragment.
         """
         if self.has_changelog_md_changes:
             return self.changelogd_changes
 
         return [
-            change for change in self.changelogd_changes if change.change_type != "D"
+            change
+            for change in self.changelogd_changes
+            if change.change_type not in ("D", "R")
         ]
 
     @cached_property
