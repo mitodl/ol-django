@@ -12,6 +12,7 @@ from django.contrib.auth import get_user_model
 from django.http import HttpResponse, QueryDict
 from mitol.apigateway.backends import ApisixRemoteUserBackend
 from mitol.apigateway.middleware import ApisixUserMiddleware
+from mitol.apigateway.signals import user_synced
 from mitol.common.factories.defaults import SsoUserFactory
 
 from testapp.main.utils import generate_apisix_request, generate_fake_apisix_payload
@@ -320,3 +321,31 @@ def test_middleware_malformed_header(header):
     middleware.process_request(request)
 
     assert request.user.is_anonymous
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("new_user", [False, True])
+def test_middleware_sends_user_synced_before_the_view(mocker, settings, new_user):
+    """Under the middleware, user_synced runs after the commit, before the view."""
+    settings.AUTHENTICATION_BACKENDS = [
+        "mitol.apigateway.backends.ApisixRemoteUserBackend",
+    ]
+    test_user = None if new_user else SsoUserFactory.create()
+    payload, user_info = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+    receiver = mocker.Mock()
+    seen_by_view = []
+
+    def view(req):  # noqa: ARG001
+        seen_by_view.append(receiver.call_count)
+        return HttpResponse()
+
+    user_synced.connect(receiver, dispatch_uid="test_middleware_receiver")
+    try:
+        ApisixUserMiddleware(view)(request)
+    finally:
+        user_synced.disconnect(dispatch_uid="test_middleware_receiver")
+
+    assert seen_by_view == [1]
+    assert receiver.call_args.kwargs["user"].global_id == user_info["sub"]
+    assert receiver.call_args.kwargs["created"] is new_user

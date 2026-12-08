@@ -3,6 +3,7 @@
 import contextlib
 import datetime
 import logging
+from functools import partial
 
 from asgiref.sync import sync_to_async
 from django.apps import apps
@@ -15,6 +16,7 @@ from django.db import transaction
 from django.db.models.functions import Lower
 from django.utils import timezone
 from mitol.apigateway.api import decode_x_header
+from mitol.apigateway.signals import user_synced
 from mitol.common.utils.config import SettingsRef
 
 log = logging.getLogger(__name__)
@@ -140,7 +142,19 @@ class RemoteUserCustomFieldBackend(RemoteUserBackend):
             return None
 
         user = self.configure_user(request, user, created=created)
-        return user if self.user_can_authenticate(user) else None
+        if not self.user_can_authenticate(user):
+            return None
+        self.user_authenticated(request, user, created=created)
+        return user
+
+    def user_authenticated(self, request, user, *, created):
+        """
+        Run after ``user`` has been configured and allowed to authenticate.
+
+        :param request: the HTTP request, or a Channels scope dict
+        :param user: the authenticated user
+        :param created: True if the user was created by this call
+        """
 
     def get_or_create_user(self, request, username):
         """
@@ -215,6 +229,30 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
         except Exception:
             log.exception("Unable to authenticate api gateway user")
             return None
+
+    def user_authenticated(self, request, user, *, created):
+        """
+        Send ``user_synced`` once the authentication transaction commits.
+
+        Receivers run outside that transaction, so a network call in one (e.g.
+        an analytics capture or a CRM sync) neither holds it open nor rolls the
+        user back. send_robust() logs a receiver that raises rather than
+        failing the login. If the transaction rolls back, the signal isn't
+        sent.
+        """
+        sender = type(self)
+        if not user_synced.has_listeners(sender):
+            return
+        transaction.on_commit(
+            partial(
+                user_synced.send_robust,
+                sender,
+                request=request,
+                user=user,
+                decoded_headers=decode_x_header(request) or {},
+                created=created,
+            )
+        )
 
     def get_or_create_user(self, request, username):
         """

@@ -138,6 +138,32 @@ The `MITOL_APIGATEWAY_USERINFO_MODEL_MAP` is a dict with two root keys:
 
 At its core, this is the `RemoteUserMiddleware` that comes with Django, so you can use any of the normal methods to control access to routes or retrieve user information. The authenticated user will be attached to the request as per usual.
 
+### Running app code when a user authenticates
+
+To act on a gateway user (e.g. record an analytics event when an account is created, or reconcile organization membership from a userinfo claim), connect a receiver to `mitol.apigateway.signals.user_synced` rather than subclassing the backend:
+
+```python
+from django.dispatch import receiver
+from mitol.apigateway.signals import user_synced
+
+
+@receiver(user_synced)
+def on_user_synced(sender, request, user, decoded_headers, created, **kwargs):
+    if created:
+        ...
+```
+
+The receiver gets:
+
+- `request`: the HTTP request, or the scope dict for a Channels connection
+- `user`: the authenticated user, after any create or update has been applied
+- `decoded_headers`: the decoded userinfo header (`{}` if it didn't decode)
+- `created`: `True` if this request created the user
+
+The signal is sent once the transaction the user was found, created or updated in has committed, so a receiver's network calls don't hold that transaction open and a receiver can't roll the user back. Under the middleware that is right after authentication, before the view runs, since `ATOMIC_REQUESTS` wraps only the view. If you call the backend inside your own transaction, it is sent when that commits, and not at all if it rolls back. A receiver that raises is logged by `send_robust()` and doesn't fail the login.
+
+The middleware authenticates every request that carries the userinfo header, so the signal is sent on every such request, not only at login, and whether or not `MITOL_APIGATEWAY_USERINFO_UPDATE` is on. Receivers should be cheap when there's nothing to do, and should check `created` or compare against what they stored before doing work. It isn't sent for a user who isn't allowed to authenticate (e.g. an inactive one).
+
 ### Logging Out and User Sessions
 
 By default, if the user's APISIX session disappears, it will stop putting the userinfo header in the request. When this happens, the middleware will log the user out. Your application should handle this gracefully.
