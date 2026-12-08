@@ -1,6 +1,7 @@
 """Authentication backends for the API Gateway."""
 
 import contextlib
+import datetime
 import logging
 
 from asgiref.sync import sync_to_async
@@ -12,6 +13,7 @@ from django.contrib.auth.hashers import make_password
 from django.core.exceptions import FieldDoesNotExist
 from django.db import transaction
 from django.db.models.functions import Lower
+from django.utils import timezone
 from mitol.apigateway.api import decode_x_header
 from mitol.common.utils.config import SettingsRef
 
@@ -40,21 +42,34 @@ def _save_changed(instance, changed: list[str]):
     instance.save(update_fields=[*changed, *auto_now])
 
 
-def _set_mapped_value(instance, name: str, value):
+def _field_value(model, name: str, value):
     """
-    Set a mapped header value, converted to the concrete field's type.
+    Convert a mapped header value to the concrete field's type.
 
     A header 123 for a CharField holding "123" then compares equal and doesn't
-    write. A settable property has no field to convert with and gets the value
-    as given.
+    write. A naive datetime is made aware in the default time zone, as Django
+    does when it saves one, so it compares equal to the stored aware value.
+    A settable property has no field to convert with and gets the value as
+    given.
 
     :raises ValidationError: if the field can't convert the value
     """
     with contextlib.suppress(FieldDoesNotExist):
-        field = instance._meta.get_field(name)  # noqa: SLF001
+        field = model._meta.get_field(name)  # noqa: SLF001
         if field.concrete:
             value = field.to_python(value)
-    setattr(instance, name, value)
+    if (
+        isinstance(value, datetime.datetime)
+        and settings.USE_TZ
+        and timezone.is_naive(value)
+    ):
+        value = timezone.make_aware(value, timezone.get_default_timezone())
+    return value
+
+
+def _set_mapped_value(instance, name: str, value):
+    """Set a mapped header value, converted by _field_value()."""
+    setattr(instance, name, _field_value(type(instance), name, value))
 
 
 def _column_values(instance) -> dict:
@@ -274,7 +289,9 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
 
         These feed get_or_create(), which accepts concrete fields and settable
         properties, so only those are returned. Any other mapped name is an
-        attribute nothing persists.
+        attribute nothing persists. Values are converted by _field_value(), as
+        configure_user() converts them, so configure_user() on the new user
+        finds nothing changed and doesn't save it again.
 
         :param request: the HTTP request, or a Channels scope dict
         :returns: a dict of model field values
@@ -297,7 +314,9 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
                 and field_name in settable
                 and field_name != self.lookup_field
             ):
-                defaults[field_name] = decoded_headers[header_field]
+                defaults[field_name] = _field_value(
+                    User, field_name, decoded_headers[header_field]
+                )
         return defaults
 
     def configure_user(self, request, user, *, created=True):

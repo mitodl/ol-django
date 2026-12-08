@@ -1,6 +1,7 @@
 """Tests for the API gateway authentication backends."""
 
 import base64
+import datetime
 import json
 
 import faker
@@ -302,6 +303,61 @@ def test_configure_user_compares_header_values_as_the_field_type(settings):
 
     assert _user_updates(queries.captured_queries) == []
     assert saves == []
+
+
+@pytest.mark.django_db
+def test_authenticate_creates_user_from_a_header_needing_conversion(settings):
+    """A header 123 for a CharField is inserted as "123" and not saved again."""
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {"preferred_username": "username", "given_name": "first_name"},
+        "additional_models": {},
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_CREATE = True
+    _, user_info = generate_fake_apisix_payload()
+    request = _userinfo_request({**user_info, "given_name": 123})
+    update_fields = []
+
+    def record_save(sender, instance, created, **kwargs):  # noqa: ARG001
+        if not created:
+            update_fields.append(kwargs["update_fields"])
+
+    post_save.connect(record_save, sender=User)
+    try:
+        with CaptureQueriesContext(connection) as queries:
+            user = ApisixRemoteUserBackend().authenticate(
+                request, remote_user=user_info["sub"]
+            )
+    finally:
+        post_save.disconnect(record_save, sender=User)
+
+    assert user.first_name == "123"
+    assert not [
+        update
+        for update in _user_updates(queries.captured_queries)
+        if '"first_name"' in update
+    ]
+    assert not [fields for fields in update_fields if "first_name" in (fields or ())]
+
+
+@pytest.mark.django_db
+def test_configure_user_compares_a_naive_datetime_header_as_aware(settings):
+    """A naive datetime header equal to the stored value writes nothing."""
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {"joined": "date_joined"},
+        "additional_models": {},
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    test_user = SsoUserFactory.create(
+        date_joined=datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC)
+    )
+    request = _userinfo_request(
+        {"sub": test_user.global_id, "joined": "2024-01-01T00:00:00"}
+    )
+
+    with CaptureQueriesContext(connection) as queries:
+        ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
+
+    assert _user_updates(queries.captured_queries) == []
 
 
 @pytest.mark.django_db
