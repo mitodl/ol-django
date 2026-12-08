@@ -48,6 +48,31 @@ class Changes:
         return len(self.changelogd_changes) > 0
 
     @cached_property
+    def entry_changes(self) -> list[Diff]:
+        """
+        Changelog fragment changes that count as a change's changelog entry.
+
+        Deleting or renaming a fragment counts only alongside a change to
+        CHANGELOG.md, which is a release collecting its fragments. Otherwise a
+        code change could pass by deleting or renaming someone else's fragment.
+        An added fragment counts only if it is new rather than a same-slug
+        replacement, since git reports a format conversion that rewrites
+        enough text as a deletion and an addition.
+        """
+        if self.has_changelog_md_changes:
+            return self.changelogd_changes
+
+        return [
+            change
+            for change in self.changelogd_changes
+            if change.change_type not in ("A", "D", "R")
+        ] + self.new_changelogd_fragments
+
+    @cached_property
+    def has_entry_changes(self) -> bool:
+        return len(self.entry_changes) > 0
+
+    @cached_property
     def has_changelog_md_changes(self) -> bool:
         return len(self.changelog_md_changes) > 0
 
