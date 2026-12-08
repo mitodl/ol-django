@@ -2625,7 +2625,7 @@ requires-dist = [
     { name = "opentelemetry-instrumentation-celery", marker = "extra == 'celery'", specifier = ">=0.50b0" },
     { name = "opentelemetry-instrumentation-django", extras = ["asgi"], marker = "extra == 'django'", specifier = ">=0.50b0" },
     { name = "opentelemetry-instrumentation-psycopg", marker = "extra == 'postgres'", specifier = ">=0.50b0" },
-    { name = "opentelemetry-sdk", specifier = ">=1.31.0" },
+    { name = "opentelemetry-sdk", specifier = ">=1.44.0" },
     { name = "psycopg", extras = ["c"], marker = "extra == 'postgres'", specifier = ">=3.2.4" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "structlog", specifier = ">=24.0.0" },
