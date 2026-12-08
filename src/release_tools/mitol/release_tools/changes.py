@@ -55,6 +55,9 @@ class Changes:
         Deleting or renaming a fragment counts only alongside a change to
         CHANGELOG.md, which is a release collecting its fragments. Otherwise a
         code change could pass by deleting or renaming someone else's fragment.
+        An added fragment counts only if it is new rather than a same-slug
+        replacement, since git reports a format conversion that rewrites
+        enough text as a deletion and an addition.
         """
         if self.has_changelog_md_changes:
             return self.changelogd_changes
@@ -62,8 +65,8 @@ class Changes:
         return [
             change
             for change in self.changelogd_changes
-            if change.change_type not in ("D", "R")
-        ]
+            if change.change_type not in ("A", "D", "R")
+        ] + self.new_changelogd_fragments
 
     @cached_property
     def has_entry_changes(self) -> bool:
