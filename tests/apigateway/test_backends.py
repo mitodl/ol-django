@@ -931,3 +931,19 @@ def test_user_synced_not_scheduled_without_receivers(
         ApisixRemoteUserBackend().authenticate(request, remote_user=test_user.global_id)
 
     assert callbacks == []
+
+
+@pytest.mark.django_db
+def test_user_synced_sent_when_authenticate_gets_no_request(
+    synced_receiver, django_capture_on_commit_callbacks
+):
+    """authenticate() without a request still logs in and sends empty headers."""
+    test_user = SsoUserFactory.create()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = ApisixRemoteUserBackend().authenticate(
+            None, remote_user=test_user.global_id
+        )
+
+    assert result == test_user
+    assert synced_receiver.call_args.kwargs["decoded_headers"] == {}
