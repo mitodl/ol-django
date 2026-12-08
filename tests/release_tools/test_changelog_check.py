@@ -126,7 +126,9 @@ def test_an_unparseable_fragment_is_reported(repo_root, alpha):
 
     assert result.exit_code == 1
     assert result.exception is None or isinstance(result.exception, SystemExit)
-    assert "20260102_api.rst could not be parsed" in result.output
+    assert "could not be parsed by scriv" in result.output
+    assert "20260102_api.rst" in result.output
+    assert "have no content" not in result.output
 
 
 def test_converting_a_fragment_is_not_an_entry(repo_root, alpha):

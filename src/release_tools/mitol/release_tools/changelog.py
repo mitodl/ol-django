@@ -56,43 +56,44 @@ def _echo_change(change: Diff):
     echo(indent(" ".join(line), "\t"))
 
 
-def _fragment_sections(scriv: Scriv, fragment: Fragment) -> SectionDict:
-    """Return a fragment's sections, or none if scriv can't parse it
+def _fragment_sections(scriv: Scriv, fragment: Fragment) -> SectionDict | None:
+    """Return a fragment's sections, or None if scriv can't parse it
 
     scriv's reStructuredText parser asserts on headings it doesn't support, and
-    `scriv collect` would fail on the same fragment, so it's reported here by
-    path rather than as a traceback.
+    `scriv collect` would fail on the same fragment, so it's reported by path
+    rather than as a traceback.
     """
     try:
         return scriv.sections_from_fragment(fragment)
     except AssertionError:
-        echo(f"Changelog fragment {fragment.path} could not be parsed by scriv.")
-        return {}
+        return None
 
 
 def _report_empty_fragments(app: App) -> bool:
-    """Report an app's changelog fragments that have no content"""
+    """Report an app's changelog fragments that have no content or don't parse"""
     # Parsed as scriv would collect it, so a fragment left as the template
     # `changelog create` writes, all comments, counts as empty.
     with chdir(app.absolute_path):
         scriv = Scriv()
-        empty_fragments = [
-            fragment
+        parsed = [
+            (fragment, _fragment_sections(scriv, fragment))
             for fragment in scriv.fragments_to_combine()
-            if not _fragment_sections(scriv, fragment)
         ]
 
-    if not empty_fragments:
-        return False
+    unparseable = [fragment for fragment, sections in parsed if sections is None]
+    empty_fragments = [fragment for fragment, sections in parsed if sections == {}]
 
-    echo(f"Changelog(s) are present in {app.relative_path} but have no content:")
+    for heading, fragments in (
+        ("could not be parsed by scriv", unparseable),
+        ("have no content", empty_fragments),
+    ):
+        if fragments:
+            echo(f"Changelog(s) are present in {app.relative_path} but {heading}:")
+            for fragment in fragments:
+                echo(f"\t{fragment.path}")
+            echo("")
 
-    for fragment in empty_fragments:
-        echo(f"\t{fragment.path}")
-
-    echo("")
-
-    return True
+    return bool(unparseable or empty_fragments)
 
 
 def _report_mixed_release(app: App, changes: Changes) -> bool:
