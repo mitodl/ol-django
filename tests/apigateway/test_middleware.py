@@ -404,3 +404,26 @@ def test_middleware_sends_user_synced_when_reusing_the_session(
     assert synced_receiver.call_args.kwargs["user"].pk == test_user.pk
     assert synced_receiver.call_args.kwargs["decoded_headers"] == user_info
     assert synced_receiver.call_args.kwargs["created"] is False
+
+
+def test_middleware_updates_lazy_session_user(mocker, apisix_backend):
+    """
+    A later request in the session applies userinfo updates and keeps the session.
+
+    The session-reuse branch passes the lazy request.user to configure_user.
+    """
+    apisix_backend.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    test_user = SsoUserFactory.create()
+    _, user_info = generate_fake_apisix_payload(user=test_user)
+    user_info["email"] = FAKE.unique.email()
+    payload = encode_payload(user_info)
+    session_key = logged_in_request(test_user, payload).session.session_key
+    request = _next_request_in_session(session_key, payload)
+    logout = mocker.spy(auth, "logout")
+
+    ApisixUserMiddleware(lambda req: HttpResponse()).process_request(request)  # noqa: ARG005
+
+    logout.assert_not_called()
+    assert request.session.session_key == session_key
+    test_user.refresh_from_db()
+    assert test_user.email == user_info["email"]

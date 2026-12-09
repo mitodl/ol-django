@@ -5,3 +5,4 @@
 ### Fixed
 
 - `decode_x_header(None)` returns `None` instead of raising `AttributeError`. `authenticate()` called without a request (which Django allows) failed when the backend had to read the userinfo header to create or update a user.
+- With `MITOL_APIGATEWAY_USERINFO_UPDATE` on, a request in a session already logged in as the header user no longer logs the user out and back in. The middleware passes the session user, a `SimpleLazyObject`, to `configure_user`, and applying a mapped value raised `AttributeError` on it, so `authenticate()` returned `None`.

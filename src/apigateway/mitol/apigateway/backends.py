@@ -69,8 +69,14 @@ def _field_value(model, name: str, value):
 
 
 def _set_mapped_value(instance, name: str, value):
-    """Set a mapped header value, converted by _field_value()."""
-    setattr(instance, name, _field_value(type(instance), name, value))
+    """
+    Set a mapped header value, converted by _field_value().
+
+    instance.__class__ rather than type(instance): the middleware's session
+    user is a SimpleLazyObject, which proxies __class__ to the model but whose
+    type() has no _meta.
+    """
+    setattr(instance, name, _field_value(instance.__class__, name, value))
 
 
 def _column_values(instance) -> dict:
