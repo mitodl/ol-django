@@ -869,6 +869,42 @@ def test_user_synced_receiver_error_is_logged_and_later_receivers_run(
     assert "crm down" in caplog.text
 
 
+class _FailingCallableReceiver:
+    """A callable instance receiver, which has no __qualname__."""
+
+    def __call__(self, **kwargs):  # noqa: ARG002
+        msg = "crm down"
+        raise RuntimeError(msg)
+
+
+@pytest.mark.django_db
+def test_user_synced_callable_receiver_error_does_not_fail_authenticate(
+    django_capture_on_commit_callbacks, caplog
+):
+    """
+    A raising receiver without __qualname__ doesn't fail authenticate().
+
+    send_robust() raises AttributeError logging such a receiver, so the commit
+    callback must be robust too.
+    """
+    receiver = _FailingCallableReceiver()
+    user_synced.connect(receiver, dispatch_uid="test_failing_callable_receiver")
+    test_user = SsoUserFactory.create()
+    payload, _ = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+
+    try:
+        with django_capture_on_commit_callbacks(execute=True):
+            result = ApisixRemoteUserBackend().authenticate(
+                request, remote_user=test_user.global_id
+            )
+    finally:
+        user_synced.disconnect(dispatch_uid="test_failing_callable_receiver")
+
+    assert result == test_user
+    assert "send_user_synced" in caplog.text
+
+
 @pytest.mark.django_db
 def test_user_synced_not_sent_for_inactive_user(
     synced_receiver, django_capture_on_commit_callbacks

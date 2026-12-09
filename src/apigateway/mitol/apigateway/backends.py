@@ -3,7 +3,6 @@
 import contextlib
 import datetime
 import logging
-from functools import partial
 
 from asgiref.sync import sync_to_async
 from django.apps import apps
@@ -239,20 +238,29 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
         user back. send_robust() logs a receiver that raises rather than
         failing the login. If the transaction rolls back, the signal isn't
         sent.
+
+        The callback is registered robust as well: send_robust() itself raises
+        AttributeError when a receiver without ``__qualname__`` (e.g. a
+        callable instance) raises, and a non-robust callback's error would
+        escape the commit and fail authenticate() after the user was saved.
+        It is a named function because on_commit() logs a robust callback's
+        error by its ``__qualname__``, which a partial doesn't have.
         """
         sender = type(self)
         if not user_synced.has_listeners(sender):
             return
-        transaction.on_commit(
-            partial(
-                user_synced.send_robust,
+        decoded_headers = decode_x_header(request) or {}
+
+        def send_user_synced():
+            user_synced.send_robust(
                 sender,
                 request=request,
                 user=user,
-                decoded_headers=decode_x_header(request) or {},
+                decoded_headers=decoded_headers,
                 created=created,
             )
-        )
+
+        transaction.on_commit(send_user_synced, robust=True)
 
     def get_or_create_user(self, request, username):
         """
