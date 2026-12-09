@@ -9,7 +9,10 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib import auth
 from django.contrib.auth import get_user_model
+from django.contrib.auth.middleware import AuthenticationMiddleware
+from django.contrib.sessions.middleware import SessionMiddleware
 from django.http import HttpResponse, QueryDict
+from django.test import RequestFactory
 from mitol.apigateway.backends import ApisixRemoteUserBackend
 from mitol.apigateway.middleware import ApisixUserMiddleware
 from mitol.apigateway.signals import user_synced
@@ -365,3 +368,39 @@ def test_middleware_logs_in_despite_a_failing_user_synced_receiver(settings):
 
     assert request.user.is_authenticated
     assert request.user.global_id == user_info["sub"]
+
+
+def _next_request_in_session(session_key, payload):
+    """
+    Return a later request in the session, through the session and auth middleware.
+
+    AuthenticationMiddleware makes request.user a SimpleLazyObject, as in a real
+    request, where logged_in_request() leaves the User that login() set.
+    """
+    request = RequestFactory().get("/", HTTP_X_USERINFO=payload)
+    request.COOKIES[settings.SESSION_COOKIE_NAME] = session_key
+    SessionMiddleware(lambda req: HttpResponse()).process_request(request)  # noqa: ARG005
+    AuthenticationMiddleware(lambda req: HttpResponse()).process_request(request)  # noqa: ARG005
+    return request
+
+
+def test_middleware_sends_user_synced_when_reusing_the_session(
+    apisix_backend,  # noqa: ARG001
+    synced_receiver,
+    django_capture_on_commit_callbacks,
+):
+    """A request in a session already logged in as the header user is synced."""
+    test_user = SsoUserFactory.create()
+    payload, user_info = generate_fake_apisix_payload(user=test_user)
+    first_request = logged_in_request(test_user, payload)
+    session_key = first_request.session.session_key
+    request = _next_request_in_session(session_key, payload)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        ApisixUserMiddleware(lambda req: HttpResponse()).process_request(request)  # noqa: ARG005
+
+    assert request.session.session_key == session_key
+    synced_receiver.assert_called_once()
+    assert synced_receiver.call_args.kwargs["user"].pk == test_user.pk
+    assert synced_receiver.call_args.kwargs["decoded_headers"] == user_info
+    assert synced_receiver.call_args.kwargs["created"] is False
