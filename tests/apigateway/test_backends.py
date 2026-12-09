@@ -781,15 +781,6 @@ def test_authenticate_creates_user_with_settable_property_in_one_insert(
     ]
 
 
-@pytest.fixture
-def synced_receiver(mocker):
-    """Connect a mock receiver to user_synced for the test."""
-    receiver = mocker.Mock()
-    user_synced.connect(receiver, dispatch_uid="test_synced_receiver")
-    yield receiver
-    user_synced.disconnect(dispatch_uid="test_synced_receiver")
-
-
 @pytest.mark.django_db
 @pytest.mark.parametrize("existing", [False, True])
 def test_user_synced_sent_after_commit(
@@ -836,20 +827,14 @@ def test_user_synced_sent_for_channels_scope(
     assert synced_receiver.call_args.kwargs["decoded_headers"] == user_info
 
 
-def _failing_receiver(**kwargs):  # noqa: ARG001
-    """Fail as a receiver's network call would."""
-    msg = "crm down"
-    raise RuntimeError(msg)
-
-
 @pytest.mark.django_db
+@pytest.mark.usefixtures("failing_synced_receiver")
 def test_user_synced_receiver_error_is_logged_and_later_receivers_run(
     mocker, django_capture_on_commit_callbacks, caplog
 ):
     """A receiver that raises is logged, and receivers after it still run."""
     later_receiver = mocker.Mock()
-    # Connected in this order, so the failing receiver runs first.
-    user_synced.connect(_failing_receiver, dispatch_uid="test_failing_receiver")
+    # The fixture's receiver was connected first, so it runs first.
     user_synced.connect(later_receiver, dispatch_uid="test_later_receiver")
     test_user = SsoUserFactory.create()
     payload, _ = generate_fake_apisix_payload(user=test_user)
@@ -861,7 +846,6 @@ def test_user_synced_receiver_error_is_logged_and_later_receivers_run(
                 request, remote_user=test_user.global_id
             )
     finally:
-        user_synced.disconnect(dispatch_uid="test_failing_receiver")
         user_synced.disconnect(dispatch_uid="test_later_receiver")
 
     later_receiver.assert_called_once()
