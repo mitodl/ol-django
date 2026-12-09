@@ -255,15 +255,19 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
         escape the commit and fail authenticate() after the user was saved.
         It is a named function because on_commit() logs a robust callback's
         error by its ``__qualname__``, which a partial doesn't have.
+
+        The sender is always ApisixRemoteUserBackend, not ``type(self)``, so a
+        ``sender=ApisixRemoteUserBackend`` receiver fires under a subclass
+        backend too, and the Channels middleware, which always builds the base
+        class, sends the same sender as the HTTP middleware.
         """
-        sender = type(self)
-        if not user_synced.has_listeners(sender):
+        if not user_synced.has_listeners(ApisixRemoteUserBackend):
             return
         decoded_headers = decode_x_header(request) or {}
 
         def send_user_synced():
             user_synced.send_robust(
-                sender,
+                ApisixRemoteUserBackend,
                 request=request,
                 user=user,
                 decoded_headers=decoded_headers,

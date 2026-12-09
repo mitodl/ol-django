@@ -2,8 +2,9 @@
 
 from django.dispatch import Signal
 
-# Sent once ApisixRemoteUserBackend has authenticated a user, after the
-# transaction the user was looked up, created or updated in has committed.
+# Sent once ApisixRemoteUserBackend (or a subclass) has authenticated a user,
+# after the transaction the user was looked up, created or updated in has
+# committed. The sender is always ApisixRemoteUserBackend.
 # The middleware authenticates on every request that carries the userinfo
 # header, so this is sent on every request whose header resolves to a user
 # allowed to authenticate, not only at login.

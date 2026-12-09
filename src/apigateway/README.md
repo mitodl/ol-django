@@ -168,7 +168,7 @@ Some things to keep in mind when writing a receiver:
 
 - On a fresh login it runs before the middleware logs the user in, so `request.user` and `request.session` still belong to the previous (usually anonymous) user. Use the `user` argument.
 - `created` is `True` on one request only, and a receiver that raised then isn't called again with it. Key setup the user can't do without (e.g. a profile row) on what is stored, not on `created`, so a failed first attempt is repaired on a later request.
-- `sender` is the backend class in `AUTHENTICATION_BACKENDS`, and Django matches it exactly, so `sender=ApisixRemoteUserBackend` doesn't match a subclass. Connect without `sender` unless you mean to pick one backend.
+- `sender` is always `ApisixRemoteUserBackend`, even when `AUTHENTICATION_BACKENDS` lists a subclass of it, and for Channels connections as well as HTTP requests, so `sender=ApisixRemoteUserBackend` receives every send.
 - For a Channels connection `request` is the scope dict, which has no `META`.
 - A plain `@pytest.mark.django_db` test never commits, so receivers don't run. Use `django_capture_on_commit_callbacks(execute=True)` or `django_db(transaction=True)` in tests that check a receiver's effect.
 
