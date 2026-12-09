@@ -4,4 +4,4 @@
 
 ### Fixed
 
-- `decode_x_header(None)` returns `None` instead of raising `AttributeError`. `authenticate()` called without a request (which Django allows) failed when the backend had to read the userinfo header, e.g. to create a user or to send `user_synced`.
+- `decode_x_header(None)` returns `None` instead of raising `AttributeError`. `authenticate()` called without a request (which Django allows) failed when the backend had to read the userinfo header to create or update a user.

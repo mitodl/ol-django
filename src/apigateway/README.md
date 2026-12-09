@@ -155,14 +155,14 @@ def on_user_synced(sender, request, user, decoded_headers, created, **kwargs):
 
 The receiver gets:
 
-- `request`: the HTTP request, or the scope dict for a Channels connection
+- `request`: the HTTP request, the scope dict for a Channels connection, or `None` if `authenticate()` was called without a request
 - `user`: the authenticated user, after any create or update has been applied
 - `decoded_headers`: the decoded userinfo header (`{}` if it didn't decode)
 - `created`: `True` if this request created the user
 
 The signal is sent once the transaction the user was found, created or updated in has committed, so a receiver's network calls don't hold that transaction open and a receiver can't roll the user back. Under the middleware that is right after authentication, before the view runs, since `ATOMIC_REQUESTS` wraps only the view. If you call the backend inside your own transaction, it is sent when that commits, and not at all if it rolls back. A receiver that raises is logged by `send_robust()` and doesn't fail the login.
 
-The middleware authenticates every request that carries the userinfo header, so the signal is sent on every such request, not only at login, and whether or not `MITOL_APIGATEWAY_USERINFO_UPDATE` is on. Receivers should be cheap when there's nothing to do. It isn't sent for a user who isn't allowed to authenticate (e.g. an inactive one).
+The middleware authenticates every request that carries the userinfo header, so the signal is sent on every request whose header resolves to a user allowed to authenticate, not only at login, and whether or not `MITOL_APIGATEWAY_USERINFO_UPDATE` is on. Receivers should be cheap when there's nothing to do. It isn't sent for a malformed header, for an unknown user when `MITOL_APIGATEWAY_USERINFO_CREATE` is off, or for a user who isn't allowed to authenticate (e.g. an inactive one).
 
 Some things to keep in mind when writing a receiver:
 

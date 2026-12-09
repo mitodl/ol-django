@@ -1001,7 +1001,7 @@ def test_user_synced_sender_is_the_authenticating_backend(
 def test_user_synced_sent_when_authenticate_gets_no_request(
     synced_receiver, django_capture_on_commit_callbacks
 ):
-    """authenticate() without a request still logs in and sends empty headers."""
+    """authenticate() without a request still authenticates and sends empty headers."""
     test_user = SsoUserFactory.create()
 
     with django_capture_on_commit_callbacks(execute=True):

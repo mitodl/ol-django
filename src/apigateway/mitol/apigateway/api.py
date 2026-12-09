@@ -23,8 +23,9 @@ def decode_x_header(request: HttpRequest | dict | None) -> dict | None:
     This will work for both HttpRequest and Channel scopes.
 
     Args:
-        request (HttpRequest): the HTTP request, or None when the caller of
-            authenticate() didn't pass one
+        request (HttpRequest | dict | None): the HTTP request, a Channels
+            scope dict, or None when the caller of authenticate() didn't pass
+            one
     Returns:
     dict of decoded values, or None if there is no request, the header isn't
     found, or it isn't a base64-encoded JSON object
