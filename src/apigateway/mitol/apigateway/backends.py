@@ -143,12 +143,16 @@ class RemoteUserCustomFieldBackend(RemoteUserBackend):
         user = self.configure_user(request, user, created=created)
         if not self.user_can_authenticate(user):
             return None
-        self.user_authenticated(request, user, created=created)
+        self._user_authenticated(request, user, created=created)
         return user
 
-    def user_authenticated(self, request, user, *, created):
+    def _user_authenticated(self, request, user, *, created):
         """
         Run after ``user`` has been configured and allowed to authenticate.
+
+        Private because ApisixRemoteUserBackend sends ``user_synced`` from it,
+        and a subclass that overrode it without calling super() would stop the
+        signal. Apps act on an authenticated user through ``user_synced``.
 
         :param request: the HTTP request, or a Channels scope dict
         :param user: the authenticated user
@@ -229,7 +233,7 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
             log.exception("Unable to authenticate api gateway user")
             return None
 
-    def user_authenticated(self, request, user, *, created):
+    def _user_authenticated(self, request, user, *, created):
         """
         Send ``user_synced`` once the authentication transaction commits.
 
