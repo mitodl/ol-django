@@ -953,6 +953,50 @@ def test_user_synced_not_scheduled_without_receivers(
     assert callbacks == []
 
 
+class _SubclassBackend(ApisixRemoteUserBackend):
+    """A downstream subclass, as mitxonline's ApisixRemoteUserOrgBackend is."""
+
+
+class _OtherSubclassBackend(ApisixRemoteUserBackend):
+    """A subclass that isn't the one authenticating."""
+
+
+@pytest.mark.django_db
+def test_user_synced_sender_is_the_authenticating_backend(
+    mocker, django_capture_on_commit_callbacks
+):
+    """
+    A receiver scoped to a backend runs only for that backend.
+
+    With only a receiver for another backend connected, no commit callback is
+    registered.
+    """
+    scoped = mocker.Mock()
+    other = mocker.Mock()
+    user_synced.connect(scoped, sender=_SubclassBackend, dispatch_uid="test_scoped")
+    user_synced.connect(other, sender=_OtherSubclassBackend, dispatch_uid="test_other")
+    test_user = SsoUserFactory.create()
+    payload, _ = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+
+    try:
+        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+            _SubclassBackend().authenticate(request, remote_user=test_user.global_id)
+        with django_capture_on_commit_callbacks() as base_callbacks:
+            ApisixRemoteUserBackend().authenticate(
+                request, remote_user=test_user.global_id
+            )
+    finally:
+        user_synced.disconnect(sender=_SubclassBackend, dispatch_uid="test_scoped")
+        user_synced.disconnect(sender=_OtherSubclassBackend, dispatch_uid="test_other")
+
+    assert len(callbacks) == 1
+    scoped.assert_called_once()
+    assert scoped.call_args.kwargs["sender"] is _SubclassBackend
+    other.assert_not_called()
+    assert base_callbacks == []
+
+
 @pytest.mark.django_db
 def test_user_synced_sent_when_authenticate_gets_no_request(
     synced_receiver, django_capture_on_commit_callbacks
