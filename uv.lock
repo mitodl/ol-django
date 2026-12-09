@@ -2696,7 +2696,7 @@ requires-dist = [
 
 [[package]]
 name = "mitol-django-scim"
-version = "2026.12.2"
+version = "2026.12.8"
 source = { editable = "src/scim" }
 dependencies = [
     { name = "certifi" },
