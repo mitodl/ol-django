@@ -127,6 +127,7 @@ The `MITOL_APIGATEWAY_USERINFO_MODEL_MAP` is a dict with two root keys:
 - `user_fields`: Maps data into the user model. Contains a dict.
    - Keys are the userinfo field name and values are the target user model field.
    - Ex: `{ "preferred_username": "username", }` maps the `preferred_username` field from your IdP to the `username` field in the user model.
+   - A value can also be a `("model_field", override)` tuple. With `override` set to `False` the header value only fills in an unset field, one still holding its default, so a value the user changed in the app is kept. The target can be a settable property, which counts as unset while it returns `None` or an empty or whitespace-only string (a concrete field holding `"   "` is not at its default, so it counts as set). A value the user clears back to unset is filled from the header again on the next update.
 - `additional_models`: Maps additional data into related models. A related row is created if the user has none, and otherwise updated when a mapped value changes. Contains a dict.
    - Keys are the model name (like you'd specify a foreign key without directly importing the model class). E.g.: `users.UserProfile`
    - Values are a list of tuples that represent the field maps. The tuples should contain `("userinfo_field", "model_field", "default value")`.

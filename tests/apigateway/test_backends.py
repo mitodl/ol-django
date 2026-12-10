@@ -624,6 +624,11 @@ def _set_display_name(user, value):
     user.first_name, _, user.last_name = " ".join(value.split()).partition(" ")
 
 
+def _display_name_or_none(user):
+    """Join the name columns, or return None while both are empty."""
+    return _display_name(user).strip() or None
+
+
 @pytest.mark.django_db
 def test_configure_user_settable_property_saves_its_columns(settings, monkeypatch):
     """
@@ -656,6 +661,71 @@ def test_configure_user_settable_property_saves_its_columns(settings, monkeypatc
     assert _user_updates(second.captured_queries) == []
     test_user.refresh_from_db()
     assert (test_user.first_name, test_user.last_name) == ("Mary", "Smith")
+
+
+@pytest.mark.parametrize(
+    ("getter", "names", "expected"),
+    [
+        (_display_name, ("", ""), ("Mary", "Smith")),
+        (_display_name_or_none, ("", ""), ("Mary", "Smith")),
+        (_display_name, ("Old", "Name"), ("Old", "Name")),
+    ],
+)
+@pytest.mark.django_db
+def test_configure_user_tuple_mapped_settable_property(
+    settings, monkeypatch, getter, names, expected
+):
+    """
+    A ("prop", False) entry fills a settable property only while it is unset.
+
+    Unset means the getter returns None or an empty or whitespace-only string;
+    with both name columns empty _display_name returns " " and
+    _display_name_or_none returns None.
+    """
+    monkeypatch.setattr(
+        User, "display_name", property(getter, _set_display_name), raising=False
+    )
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {"name": ("display_name", False)},
+        "additional_models": {},
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    first_name, last_name = names
+    test_user = SsoUserFactory.create(first_name=first_name, last_name=last_name)
+    request = _userinfo_request({"sub": test_user.global_id, "name": "Mary Smith"})
+
+    ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
+
+    test_user.refresh_from_db()
+    assert (test_user.first_name, test_user.last_name) == expected
+
+
+def _group_label(user):
+    """Read a relation, as a getter can only do on a saved user."""
+    return user.first_name if user.groups.exists() else ""
+
+
+@pytest.mark.django_db
+def test_configure_user_tuple_mapped_property_reading_a_relation(settings, monkeypatch):
+    """The unset check reads the getter on this user, not on an unsaved one."""
+    monkeypatch.setattr(
+        User,
+        "group_label",
+        property(_group_label, lambda user, value: setattr(user, "first_name", value)),
+        raising=False,
+    )
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {"name": ("group_label", False)},
+        "additional_models": {},
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    test_user = SsoUserFactory.create(first_name="")
+    request = _userinfo_request({"sub": test_user.global_id, "name": "Mary"})
+
+    ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
+
+    test_user.refresh_from_db()
+    assert test_user.first_name == "Mary"
 
 
 @pytest.mark.django_db
@@ -739,11 +809,12 @@ def test_authenticate_creates_user_with_tuple_mapped_field_in_one_insert(setting
     ]
 
 
+@pytest.mark.parametrize("model_field", ["display_name", ("display_name", False)])
 @pytest.mark.django_db
 def test_authenticate_creates_user_with_settable_property_in_one_insert(
-    settings, monkeypatch
+    settings, monkeypatch, model_field
 ):
-    """A mapped settable property is part of the INSERT, not a second save."""
+    """A mapped settable property, plain or in a tuple, is part of the INSERT."""
     # Options caches the model's property names on first use. Read the cache
     # before adding the property, so teardown restores it without display_name.
     property_names = User._meta._property_names  # noqa: SLF001
@@ -759,7 +830,7 @@ def test_authenticate_creates_user_with_settable_property_in_one_insert(
         "user_fields": {
             "email": "email",
             "preferred_username": "username",
-            "name": "display_name",
+            "name": model_field,
         },
         "additional_models": {},
     }

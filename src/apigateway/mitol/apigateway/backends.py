@@ -14,7 +14,7 @@ from django.core.exceptions import FieldDoesNotExist
 from django.db import transaction
 from django.db.models.functions import Lower
 from django.utils import timezone
-from mitol.apigateway.api import decode_x_header
+from mitol.apigateway.api import decode_x_header, mapped_field_name
 from mitol.apigateway.signals import user_synced
 from mitol.common.utils.config import SettingsRef
 
@@ -77,6 +77,23 @@ def _set_mapped_value(instance, name: str, value):
     type() has no _meta.
     """
     setattr(instance, name, _field_value(instance.__class__, name, value))
+
+
+def _is_unset(user, name: str) -> bool:
+    """
+    Return whether a mapped user field has not been set yet.
+
+    A concrete field is unset while it holds its default. A settable property
+    has no default, so it is unset while it returns None or a blank string.
+    Its getter is only read on this user: one that reads a relation would
+    raise on an unsaved instance.
+    """
+    value = getattr(user, name)
+    try:
+        field = User._meta.get_field(name)  # noqa: SLF001
+    except FieldDoesNotExist:
+        return value is None or (isinstance(value, str) and not value.strip())
+    return value == field.get_default()
 
 
 def _column_values(instance) -> dict:
@@ -366,9 +383,7 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
         for header_field, model_field in settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP[
             "user_fields"
         ].items():
-            field_name = (
-                model_field[0] if isinstance(model_field, tuple) else model_field
-            )
+            field_name = mapped_field_name(model_field)
             if (
                 header_field in decoded_headers
                 and field_name in settable
@@ -430,8 +445,7 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
             if isinstance(model_field, tuple):
                 # A tuple carries a flag: when False, only fill in an unset value.
                 field_name, override = model_field
-                default_value = User._meta.get_field(field_name).get_default()  # noqa: SLF001
-                if not override and getattr(user, field_name) != default_value:
+                if not override and not _is_unset(user, field_name):
                     continue
             else:
                 field_name = model_field

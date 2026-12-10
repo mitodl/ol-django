@@ -63,6 +63,20 @@ def test_create_userinfo_header():
     assert result["sub"] == user.global_id
 
 
+def test_create_userinfo_header_tuple_mapped_field(settings):
+    """A ("field", override) entry reads the field it names."""
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {"sub": "global_id", "name": ("first_name", False)},
+        "additional_models": {},
+    }
+    user = SsoUserFactory.create(first_name="Mary")
+    header_name = settings.MITOL_APIGATEWAY_USERINFO_HEADER_NAME.replace("HTTP_", "")
+    header_data = api.create_userinfo_header(user)
+    result = json.loads(base64.b64decode(header_data[header_name]).decode())
+
+    assert result == {"sub": user.global_id, "name": "Mary"}
+
+
 @pytest.mark.parametrize("obj_type", ["request", "scope"])
 @pytest.mark.parametrize(
     "raw_header",
