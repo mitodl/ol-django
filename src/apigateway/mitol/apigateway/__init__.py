@@ -1,4 +1,4 @@
 """mitol.apigateway"""
 
-__version__ = "2026.11.24"
+__version__ = "2026.12.10"
 __distributionname__ = "mitol-django-apigateway"
