@@ -9,9 +9,13 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib import auth
 from django.contrib.auth import get_user_model
+from django.contrib.auth.middleware import AuthenticationMiddleware
+from django.contrib.sessions.middleware import SessionMiddleware
 from django.http import HttpResponse, QueryDict
+from django.test import RequestFactory
 from mitol.apigateway.backends import ApisixRemoteUserBackend
 from mitol.apigateway.middleware import ApisixUserMiddleware
+from mitol.apigateway.signals import user_synced
 from mitol.common.factories.defaults import SsoUserFactory
 
 from testapp.main.utils import generate_apisix_request, generate_fake_apisix_payload
@@ -320,3 +324,106 @@ def test_middleware_malformed_header(header):
     middleware.process_request(request)
 
     assert request.user.is_anonymous
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("new_user", [False, True])
+def test_middleware_sends_user_synced_before_the_view(mocker, settings, new_user):
+    """Under the middleware, user_synced runs after the commit, before the view."""
+    settings.AUTHENTICATION_BACKENDS = [
+        "mitol.apigateway.backends.ApisixRemoteUserBackend",
+    ]
+    test_user = None if new_user else SsoUserFactory.create()
+    payload, user_info = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+    receiver = mocker.Mock()
+    seen_by_view = []
+
+    def view(req):  # noqa: ARG001
+        seen_by_view.append(receiver.call_count)
+        return HttpResponse()
+
+    user_synced.connect(receiver, dispatch_uid="test_middleware_receiver")
+    try:
+        ApisixUserMiddleware(view)(request)
+    finally:
+        user_synced.disconnect(dispatch_uid="test_middleware_receiver")
+
+    assert seen_by_view == [1]
+    assert receiver.call_args.kwargs["user"].global_id == user_info["sub"]
+    assert receiver.call_args.kwargs["created"] is new_user
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("failing_synced_receiver")
+def test_middleware_logs_in_despite_a_failing_user_synced_receiver(settings):
+    """A receiver that raises after the commit doesn't fail the login."""
+    settings.AUTHENTICATION_BACKENDS = [
+        "mitol.apigateway.backends.ApisixRemoteUserBackend",
+    ]
+    payload, user_info = generate_fake_apisix_payload()
+    request = generate_apisix_request("request", payload)
+
+    ApisixUserMiddleware(lambda req: HttpResponse())(request)  # noqa: ARG005
+
+    assert request.user.is_authenticated
+    assert request.user.global_id == user_info["sub"]
+
+
+def _next_request_in_session(session_key, payload):
+    """
+    Return a later request in the session, through the session and auth middleware.
+
+    AuthenticationMiddleware makes request.user a SimpleLazyObject, as in a real
+    request, where logged_in_request() leaves the User that login() set.
+    """
+    request = RequestFactory().get("/", HTTP_X_USERINFO=payload)
+    request.COOKIES[settings.SESSION_COOKIE_NAME] = session_key
+    SessionMiddleware(lambda req: HttpResponse()).process_request(request)  # noqa: ARG005
+    AuthenticationMiddleware(lambda req: HttpResponse()).process_request(request)  # noqa: ARG005
+    return request
+
+
+def test_middleware_sends_user_synced_when_reusing_the_session(
+    apisix_backend,  # noqa: ARG001
+    synced_receiver,
+    django_capture_on_commit_callbacks,
+):
+    """A request in a session already logged in as the header user is synced."""
+    test_user = SsoUserFactory.create()
+    payload, user_info = generate_fake_apisix_payload(user=test_user)
+    first_request = logged_in_request(test_user, payload)
+    session_key = first_request.session.session_key
+    request = _next_request_in_session(session_key, payload)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        ApisixUserMiddleware(lambda req: HttpResponse()).process_request(request)  # noqa: ARG005
+
+    assert request.session.session_key == session_key
+    synced_receiver.assert_called_once()
+    assert synced_receiver.call_args.kwargs["user"].pk == test_user.pk
+    assert synced_receiver.call_args.kwargs["decoded_headers"] == user_info
+    assert synced_receiver.call_args.kwargs["created"] is False
+
+
+def test_middleware_updates_lazy_session_user(mocker, apisix_backend):
+    """
+    A later request in the session applies userinfo updates and keeps the session.
+
+    The session-reuse branch passes the lazy request.user to configure_user.
+    """
+    apisix_backend.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    test_user = SsoUserFactory.create()
+    _, user_info = generate_fake_apisix_payload(user=test_user)
+    user_info["email"] = FAKE.unique.email()
+    payload = encode_payload(user_info)
+    session_key = logged_in_request(test_user, payload).session.session_key
+    request = _next_request_in_session(session_key, payload)
+    logout = mocker.spy(auth, "logout")
+
+    ApisixUserMiddleware(lambda req: HttpResponse()).process_request(request)  # noqa: ARG005
+
+    logout.assert_not_called()
+    assert request.session.session_key == session_key
+    test_user.refresh_from_db()
+    assert test_user.email == user_info["email"]

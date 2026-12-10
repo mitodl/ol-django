@@ -7,7 +7,9 @@ import pytest
 from asgiref.sync import sync_to_async
 from channels.auth import UserLazyObject
 from django.contrib.auth import get_user_model
+from mitol.apigateway.backends import ApisixRemoteUserBackend
 from mitol.apigateway.middleware_channels import ApisixUserMiddleware
+from mitol.apigateway.signals import user_synced
 from mitol.common.factories.defaults import SsoUserFactory
 
 from testapp.main.utils import generate_fake_apisix_payload
@@ -102,3 +104,26 @@ async def test_middleware_rejected_user(settings):
     user = await run_middleware(make_scope(payload))
 
     assert user.is_anonymous
+
+
+async def test_middleware_sends_user_synced_from_the_base_backend(mocker):
+    """A Channels connection sends user_synced with sender=ApisixRemoteUserBackend."""
+
+    receiver = mocker.Mock()
+    user_synced.connect(
+        receiver, sender=ApisixRemoteUserBackend, dispatch_uid="test_channels"
+    )
+    test_user = await sync_to_async(SsoUserFactory.create)()
+    payload, _ = generate_fake_apisix_payload(user=test_user)
+
+    try:
+        user = await run_middleware(make_scope(payload))
+    finally:
+        user_synced.disconnect(
+            sender=ApisixRemoteUserBackend, dispatch_uid="test_channels"
+        )
+
+    assert user.pk == test_user.pk
+    receiver.assert_called_once()
+    assert receiver.call_args.kwargs["sender"] is ApisixRemoteUserBackend
+    assert receiver.call_args.kwargs["user"].pk == test_user.pk

@@ -15,6 +15,7 @@ from django.db import transaction
 from django.db.models.functions import Lower
 from django.utils import timezone
 from mitol.apigateway.api import decode_x_header
+from mitol.apigateway.signals import user_synced
 from mitol.common.utils.config import SettingsRef
 
 log = logging.getLogger(__name__)
@@ -68,8 +69,14 @@ def _field_value(model, name: str, value):
 
 
 def _set_mapped_value(instance, name: str, value):
-    """Set a mapped header value, converted by _field_value()."""
-    setattr(instance, name, _field_value(type(instance), name, value))
+    """
+    Set a mapped header value, converted by _field_value().
+
+    instance.__class__ rather than type(instance): the middleware's session
+    user is a SimpleLazyObject, which proxies __class__ to the model but whose
+    type() has no _meta.
+    """
+    setattr(instance, name, _field_value(instance.__class__, name, value))
 
 
 def _column_values(instance) -> dict:
@@ -140,7 +147,23 @@ class RemoteUserCustomFieldBackend(RemoteUserBackend):
             return None
 
         user = self.configure_user(request, user, created=created)
-        return user if self.user_can_authenticate(user) else None
+        if not self.user_can_authenticate(user):
+            return None
+        self._user_authenticated(request, user, created=created)
+        return user
+
+    def _user_authenticated(self, request, user, *, created):
+        """
+        Run after ``user`` has been configured and allowed to authenticate.
+
+        Private because ApisixRemoteUserBackend sends ``user_synced`` from it,
+        and a subclass that overrode it without calling super() would stop the
+        signal. Apps act on an authenticated user through ``user_synced``.
+
+        :param request: the HTTP request, or a Channels scope dict
+        :param user: the authenticated user
+        :param created: True if the user was created by this call
+        """
 
     def get_or_create_user(self, request, username):
         """
@@ -215,6 +238,43 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
         except Exception:
             log.exception("Unable to authenticate api gateway user")
             return None
+
+    def _user_authenticated(self, request, user, *, created):
+        """
+        Send ``user_synced`` once the authentication transaction commits.
+
+        Receivers run outside that transaction, so a network call in one (e.g.
+        an analytics capture or a CRM sync) neither holds it open nor rolls the
+        user back. send_robust() logs a receiver that raises rather than
+        failing the login. If the transaction rolls back, the signal isn't
+        sent.
+
+        The callback is registered robust as well: send_robust() itself raises
+        AttributeError when a receiver without ``__qualname__`` (e.g. a
+        callable instance) raises, and a non-robust callback's error would
+        escape the commit and fail authenticate() after the user was saved.
+        It is a named function because on_commit() logs a robust callback's
+        error by its ``__qualname__``, which a partial doesn't have.
+
+        The sender is always ApisixRemoteUserBackend, not ``type(self)``, so a
+        ``sender=ApisixRemoteUserBackend`` receiver fires under a subclass
+        backend too, and the Channels middleware, which always builds the base
+        class, sends the same sender as the HTTP middleware.
+        """
+        if not user_synced.has_listeners(ApisixRemoteUserBackend):
+            return
+        decoded_headers = decode_x_header(request) or {}
+
+        def send_user_synced():
+            user_synced.send_robust(
+                ApisixRemoteUserBackend,
+                request=request,
+                user=user,
+                decoded_headers=decoded_headers,
+                created=created,
+            )
+
+        transaction.on_commit(send_user_synced, robust=True)
 
     def get_or_create_user(self, request, username):
         """

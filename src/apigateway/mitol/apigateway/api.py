@@ -12,7 +12,7 @@ log = logging.getLogger(__name__)
 User = get_user_model()
 
 
-def decode_x_header(request: HttpRequest | dict) -> dict | None:
+def decode_x_header(request: HttpRequest | dict | None) -> dict | None:
     """
     Decode an 'X-' header.
 
@@ -23,11 +23,16 @@ def decode_x_header(request: HttpRequest | dict) -> dict | None:
     This will work for both HttpRequest and Channel scopes.
 
     Args:
-        request (HttpRequest): the HTTP request
+        request (HttpRequest | dict | None): the HTTP request, a Channels
+            scope dict, or None when the caller of authenticate() didn't pass
+            one
     Returns:
-    dict of decoded values, or None if the header isn't found or isn't a
-    base64-encoded JSON object
+    dict of decoded values, or None if there is no request, the header isn't
+    found, or it isn't a base64-encoded JSON object
     """
+
+    if request is None:
+        return None
 
     if isinstance(request, HttpRequest):
         x_userinfo = request.META.get(

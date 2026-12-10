@@ -9,7 +9,7 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import is_password_usable
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models.signals import post_save
 from django.test.utils import CaptureQueriesContext
 from main.utils import generate_apisix_request, generate_fake_apisix_payload
@@ -17,6 +17,7 @@ from mitol.apigateway.backends import (
     ApisixRemoteUserBackend,
     RemoteUserCustomFieldBackend,
 )
+from mitol.apigateway.signals import user_synced
 from mitol.common.factories.defaults import SsoUserFactory
 from users.models import UserProfile
 
@@ -778,3 +779,233 @@ def test_authenticate_creates_user_with_settable_property_in_one_insert(
         for update in _user_updates(queries.captured_queries)
         if '"first_name"' in update or '"last_name"' in update
     ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("existing", [False, True])
+def test_user_synced_sent_after_commit(
+    settings, synced_receiver, django_capture_on_commit_callbacks, existing
+):
+    """user_synced waits for the commit and says whether the user is new."""
+    settings.MITOL_APIGATEWAY_USERINFO_CREATE = True
+    test_user = SsoUserFactory.create() if existing else None
+    payload, user_info = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+
+    with django_capture_on_commit_callbacks() as callbacks:
+        result = ApisixRemoteUserBackend().authenticate(
+            request, remote_user=user_info["sub"]
+        )
+        synced_receiver.assert_not_called()
+
+    assert len(callbacks) == 1
+    callbacks[0]()
+    synced_receiver.assert_called_once_with(
+        signal=user_synced,
+        sender=ApisixRemoteUserBackend,
+        request=request,
+        user=result,
+        decoded_headers=user_info,
+        created=not existing,
+    )
+
+
+@pytest.mark.django_db
+def test_user_synced_sent_for_channels_scope(
+    synced_receiver, django_capture_on_commit_callbacks
+):
+    """A Channels authentication sends user_synced with the scope."""
+    test_user = SsoUserFactory.create()
+    payload, user_info = generate_fake_apisix_payload(user=test_user)
+    scope = generate_apisix_request("scope", payload)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        ApisixRemoteUserBackend().authenticate(scope, remote_user=test_user.global_id)
+
+    synced_receiver.assert_called_once()
+    assert synced_receiver.call_args.kwargs["request"] is scope
+    assert synced_receiver.call_args.kwargs["decoded_headers"] == user_info
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("failing_synced_receiver")
+def test_user_synced_receiver_error_is_logged_and_later_receivers_run(
+    mocker, django_capture_on_commit_callbacks, caplog
+):
+    """A receiver that raises is logged, and receivers after it still run."""
+    later_receiver = mocker.Mock()
+    # The fixture's receiver was connected first, so it runs first.
+    user_synced.connect(later_receiver, dispatch_uid="test_later_receiver")
+    test_user = SsoUserFactory.create()
+    payload, _ = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+
+    try:
+        with django_capture_on_commit_callbacks(execute=True):
+            ApisixRemoteUserBackend().authenticate(
+                request, remote_user=test_user.global_id
+            )
+    finally:
+        user_synced.disconnect(dispatch_uid="test_later_receiver")
+
+    later_receiver.assert_called_once()
+    assert "_failing_receiver" in caplog.text
+    assert "crm down" in caplog.text
+
+
+class _FailingCallableReceiver:
+    """A callable instance receiver, which has no __qualname__."""
+
+    def __call__(self, **kwargs):  # noqa: ARG002
+        msg = "crm down"
+        raise RuntimeError(msg)
+
+
+@pytest.mark.django_db
+def test_user_synced_callable_receiver_error_does_not_fail_authenticate(
+    django_capture_on_commit_callbacks, caplog
+):
+    """
+    A raising receiver without __qualname__ doesn't fail authenticate().
+
+    send_robust() raises AttributeError logging such a receiver, so the commit
+    callback must be robust too.
+    """
+    receiver = _FailingCallableReceiver()
+    user_synced.connect(receiver, dispatch_uid="test_failing_callable_receiver")
+    test_user = SsoUserFactory.create()
+    payload, _ = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+
+    try:
+        with django_capture_on_commit_callbacks(execute=True):
+            result = ApisixRemoteUserBackend().authenticate(
+                request, remote_user=test_user.global_id
+            )
+    finally:
+        user_synced.disconnect(dispatch_uid="test_failing_callable_receiver")
+
+    assert result == test_user
+    assert "send_user_synced" in caplog.text
+
+
+@pytest.mark.django_db
+def test_user_synced_not_sent_for_inactive_user(
+    synced_receiver, django_capture_on_commit_callbacks
+):
+    """A user who isn't allowed to authenticate isn't synced."""
+    test_user = SsoUserFactory.create(is_active=False)
+    payload, _ = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        result = ApisixRemoteUserBackend().authenticate(
+            request, remote_user=test_user.global_id
+        )
+
+    assert result is None
+    assert callbacks == []
+    synced_receiver.assert_not_called()
+
+
+class _CallerFailedError(Exception):
+    """Rolls back the caller's transaction."""
+
+
+@pytest.mark.django_db
+def test_user_synced_not_sent_when_the_outer_transaction_rolls_back(
+    synced_receiver, django_capture_on_commit_callbacks
+):
+    """A caller's transaction that rolls back takes the signal with it."""
+    test_user = SsoUserFactory.create()
+    payload, _ = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+
+    def failing_request():
+        with transaction.atomic():
+            ApisixRemoteUserBackend().authenticate(
+                request, remote_user=test_user.global_id
+            )
+            raise _CallerFailedError
+
+    with (
+        django_capture_on_commit_callbacks(execute=True) as callbacks,
+        pytest.raises(_CallerFailedError),
+    ):
+        failing_request()
+
+    assert callbacks == []
+    synced_receiver.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_user_synced_not_scheduled_without_receivers(
+    django_capture_on_commit_callbacks,
+):
+    """With no receiver connected, no commit callback is registered."""
+    test_user = SsoUserFactory.create()
+    payload, _ = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+
+    with django_capture_on_commit_callbacks() as callbacks:
+        ApisixRemoteUserBackend().authenticate(request, remote_user=test_user.global_id)
+
+    assert callbacks == []
+
+
+class _SubclassBackend(ApisixRemoteUserBackend):
+    """A downstream subclass, as mitxonline's ApisixRemoteUserOrgBackend is."""
+
+
+@pytest.mark.django_db
+def test_user_synced_sender_is_always_the_base_backend(
+    mocker, django_capture_on_commit_callbacks
+):
+    """
+    A receiver scoped to ApisixRemoteUserBackend runs under a subclass backend.
+
+    With only a receiver scoped to the subclass connected, nothing is sent and
+    no commit callback is registered.
+    """
+    base_scoped = mocker.Mock()
+    subclass_scoped = mocker.Mock()
+    test_user = SsoUserFactory.create()
+    payload, _ = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+
+    user_synced.connect(
+        subclass_scoped, sender=_SubclassBackend, dispatch_uid="test_subclass"
+    )
+    try:
+        with django_capture_on_commit_callbacks() as subclass_only_callbacks:
+            _SubclassBackend().authenticate(request, remote_user=test_user.global_id)
+        user_synced.connect(
+            base_scoped, sender=ApisixRemoteUserBackend, dispatch_uid="test_base"
+        )
+        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+            _SubclassBackend().authenticate(request, remote_user=test_user.global_id)
+    finally:
+        user_synced.disconnect(sender=_SubclassBackend, dispatch_uid="test_subclass")
+        user_synced.disconnect(sender=ApisixRemoteUserBackend, dispatch_uid="test_base")
+
+    assert subclass_only_callbacks == []
+    assert len(callbacks) == 1
+    base_scoped.assert_called_once()
+    assert base_scoped.call_args.kwargs["sender"] is ApisixRemoteUserBackend
+    subclass_scoped.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_user_synced_sent_when_authenticate_gets_no_request(
+    synced_receiver, django_capture_on_commit_callbacks
+):
+    """authenticate() without a request still authenticates and sends empty headers."""
+    test_user = SsoUserFactory.create()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = ApisixRemoteUserBackend().authenticate(
+            None, remote_user=test_user.global_id
+        )
+
+    assert result == test_user
+    assert synced_receiver.call_args.kwargs["decoded_headers"] == {}
