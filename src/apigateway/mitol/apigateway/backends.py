@@ -135,7 +135,10 @@ class RemoteUserCustomFieldBackend(RemoteUserBackend):
 
         # A Channels scope is a dict, so it has no user attribute.
         request_user = getattr(request, "user", None)
-        if getattr(request_user, self.lookup_field, None) == username:
+        request_user_id = getattr(request_user, self.lookup_field, None)
+        # Compared as strings: the header value is a string, the field may not
+        # be (e.g. a UUIDField).
+        if request_user_id is not None and str(request_user_id) == str(username):
             user = request_user
         elif self.create_unknown_user:
             user, created = self.get_or_create_user(request, username)
