@@ -1,0 +1,3 @@
+### Fixed
+
+- A userinfo update that violates a constraint (e.g. a username or email the identity provider moved to this user before the other user's row was updated) no longer fails the login. The changed columns are applied and saved one at a time, each in a savepoint, so only the failing column keeps its stored value and the user's other changes still save. An error log names the columns, the constraint and the user's pk. Before, `authenticate()` caught the `IntegrityError` and returned `None`, so with the default lookup field a user already found by `sub` was anonymous on every request until the conflict was fixed by hand.
