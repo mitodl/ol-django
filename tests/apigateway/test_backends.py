@@ -624,6 +624,11 @@ def _set_display_name(user, value):
     user.first_name, _, user.last_name = " ".join(value.split()).partition(" ")
 
 
+def _display_name_or_none(user):
+    """Join the name columns, or return None while both are empty."""
+    return _display_name(user).strip() or None
+
+
 @pytest.mark.django_db
 def test_configure_user_settable_property_saves_its_columns(settings, monkeypatch):
     """
@@ -659,30 +664,33 @@ def test_configure_user_settable_property_saves_its_columns(settings, monkeypatc
 
 
 @pytest.mark.parametrize(
-    ("first_name", "last_name", "expected"),
+    ("getter", "names", "expected"),
     [
-        ("", "", ("Mary", "Smith")),
-        ("Old", "Name", ("Old", "Name")),
+        (_display_name, ("", ""), ("Mary", "Smith")),
+        (_display_name_or_none, ("", ""), ("Mary", "Smith")),
+        (_display_name, ("Old", "Name"), ("Old", "Name")),
     ],
 )
 @pytest.mark.django_db
 def test_configure_user_tuple_mapped_settable_property(
-    settings, monkeypatch, first_name, last_name, expected
+    settings, monkeypatch, getter, names, expected
 ):
     """
     A ("prop", False) entry fills a settable property only while it is unset.
 
-    Unset means the getter returns None or a blank string; with both name
-    columns empty this one returns " ".
+    Unset means the getter returns None or an empty or whitespace-only string;
+    with both name columns empty _display_name returns " " and
+    _display_name_or_none returns None.
     """
     monkeypatch.setattr(
-        User, "display_name", property(_display_name, _set_display_name), raising=False
+        User, "display_name", property(getter, _set_display_name), raising=False
     )
     settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
         "user_fields": {"name": ("display_name", False)},
         "additional_models": {},
     }
     settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    first_name, last_name = names
     test_user = SsoUserFactory.create(first_name=first_name, last_name=last_name)
     request = _userinfo_request({"sub": test_user.global_id, "name": "Mary Smith"})
 
@@ -801,11 +809,12 @@ def test_authenticate_creates_user_with_tuple_mapped_field_in_one_insert(setting
     ]
 
 
+@pytest.mark.parametrize("model_field", ["display_name", ("display_name", False)])
 @pytest.mark.django_db
 def test_authenticate_creates_user_with_settable_property_in_one_insert(
-    settings, monkeypatch
+    settings, monkeypatch, model_field
 ):
-    """A mapped settable property is part of the INSERT, not a second save."""
+    """A mapped settable property, plain or in a tuple, is part of the INSERT."""
     # Options caches the model's property names on first use. Read the cache
     # before adding the property, so teardown restores it without display_name.
     property_names = User._meta._property_names  # noqa: SLF001
@@ -821,7 +830,7 @@ def test_authenticate_creates_user_with_settable_property_in_one_insert(
         "user_fields": {
             "email": "email",
             "preferred_username": "username",
-            "name": "display_name",
+            "name": model_field,
         },
         "additional_models": {},
     }
