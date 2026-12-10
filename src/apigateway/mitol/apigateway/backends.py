@@ -14,7 +14,7 @@ from django.core.exceptions import FieldDoesNotExist
 from django.db import transaction
 from django.db.models.functions import Lower
 from django.utils import timezone
-from mitol.apigateway.api import decode_x_header
+from mitol.apigateway.api import decode_x_header, mapped_field_name
 from mitol.apigateway.signals import user_synced
 from mitol.common.utils.config import SettingsRef
 
@@ -383,9 +383,7 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
         for header_field, model_field in settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP[
             "user_fields"
         ].items():
-            field_name = (
-                model_field[0] if isinstance(model_field, tuple) else model_field
-            )
+            field_name = mapped_field_name(model_field)
             if (
                 header_field in decoded_headers
                 and field_name in settable

@@ -107,6 +107,16 @@ def get_username_from_userinfo_header(request: HttpRequest | dict) -> str | None
     ).username
 
 
+def mapped_field_name(model_field) -> str:
+    """
+    Return the user model field a user_fields value names.
+
+    :param model_field: a field name, or a ("field_name", override) tuple
+    :returns: the field name
+    """
+    return model_field[0] if isinstance(model_field, tuple) else model_field
+
+
 def create_userinfo_header(user):
     """
     Create an X_USERINFO header, so we can fake out auth properly.
@@ -121,8 +131,8 @@ def create_userinfo_header(user):
     model_map = settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP
     header_name = settings.MITOL_APIGATEWAY_USERINFO_HEADER_NAME.replace("HTTP_", "")
     header_data = {
-        k: str(getattr(user, model_map["user_fields"][k], None))
-        for k in model_map["user_fields"]
+        header_field: str(getattr(user, mapped_field_name(model_field), None))
+        for header_field, model_field in model_map["user_fields"].items()
     }
 
     return {header_name: base64.b64encode(json.dumps(header_data).encode())}
