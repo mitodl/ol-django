@@ -93,8 +93,11 @@ Your application configuration will need some settings added to it. Reasonable d
 
 These settings are needed for your environment:
 
-- `MITOL_APIGATEWAY_LOGOUT_URL` - the URL that APISIX uses for logout. This needs to be set in your APISIX configuration; the corresponding setting is `logout_path`. Defaults to `/logout`.
-- `MITOL_APIGATEWAY_DEFAULT_POST_LOGOUT_DEST` - the URL that the logout view should send users when they log out by default. (You can programmatically set a destination but you should also have a default.) Defaults to `/app`.
+- `MITOL_APIGATEWAY_LOGOUT_URL` - the gateway's logout path (the `openid-connect` plugin's `logout_path`). Defaults to `/logout/oidc`. Don't set it to the path your logout view is mounted at: where the gateway doesn't intercept that path, the view would redirect to itself.
+- `MITOL_APIGATEWAY_DEFAULT_POST_LOGOUT_DEST` - where the logout view sends users when no usable `next` was given. Defaults to `/app`.
+- `MITOL_APIGATEWAY_DEFAULT_POST_LOGIN_DEST` - where the login view sends users when no usable `next` was given. Defaults to `/app`.
+- `MITOL_APIGATEWAY_ALLOWED_REDIRECT_HOSTS` - hosts, besides the request's own, that `next` may point at. Relative URLs are always allowed, so a frontend that sends a path doesn't need its host listed. Defaults to `["localhost"]`.
+- `MITOL_APIGATEWAY_NEW_USER_LOGIN_URL` - the onboarding URL the login view sends a first login to. Empty (the default) turns onboarding off.
 
 These settings are likely to need adjustment for your environment:
 
@@ -176,10 +179,19 @@ Some things to keep in mind when writing a receiver:
 
 By default, if the user's APISIX session disappears, it will stop putting the userinfo header in the request. When this happens, the middleware will log the user out. Your application should handle this gracefully.
 
-If the user wishes to log out explictly, you'll need to set up a logout view that's within your application. It is important _not_ to send the user to the APISIX logout URL (configured with `logout_path`) directly. Instead, use `ApiGatewayLogoutView`. This view explicitly logs the user out of their Django session, and checks to see if the user has an active APISIX session as well. It will send the user through the APISIX logout if there's an APISIX session. At the end, it will send the user to a URL defined either in the query string, a cookie, or in the settings.
+To log a user out, route them through `ApiGatewayLogoutView`, not straight to the gateway's `logout_path`. Include `mitol.apigateway.urls` to mount it at `applogout/` (URL name `apigateway-logout`), or mount the view yourself.
 
-The check for an APISIX session is important - APISIX will _always_ send the user through SSO to log them out in the identity provider, even if they don't have a session to log out. Keycloak will raise an error message if you try to log out with no active session.
+- With a gateway session (the userinfo header is present), the view ends the Django session and redirects to `MITOL_APIGATEWAY_LOGOUT_URL`, which ends the gateway and Keycloak sessions. Keycloak then returns the user to the gateway's `post_logout_redirect_uri`, which is static, so `next` can't travel in the URL. The view puts it in a signed cookie (`MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_NAME`, HttpOnly, SameSite=Lax, Secure on HTTPS, 60 seconds). Point `post_logout_redirect_uri` at this view, on a route that lets anonymous requests through (`unauth_action: pass`), since the gateway session is gone by then. On the return leg the view reads the cookie, deletes it, and redirects.
+- Without a gateway session, the view ends the Django session and redirects straight to `next`. Sending a sessionless request to the gateway's logout path would reach Keycloak with no `id_token_hint`, and Keycloak rejects it.
 
-The view just needs to be added to your `urlconf` like any other view. It should not be set to the same URL that the APISIX logout URL is set to (but the APISIX logout URL can be a redirect to the Django logout URL).
+`next` is checked when the cookie is written and again when it's read: it must be a relative URL or point at the request's host or one of `MITOL_APIGATEWAY_ALLOWED_REDIRECT_HOSTS`, and on an HTTPS request it must be HTTPS. Behind the gateway, Django only sees a request as HTTPS (and so marks the cookie Secure and refuses `http://` targets) when `SECURE_PROXY_SSL_HEADER` is set. The cookie is signed with the app's `SECRET_KEY`, so a cookie planted from a sibling domain is ignored.
+
+### Logging In
+
+`ApiGatewayLoginView` (`applogin/`, URL name `apigateway-login`) sends a user on to `next` once the gateway has logged them in. Mount it on a route where the gateway requires authentication. The `openid-connect` plugin keeps the original request URI, query string included, across the Keycloak round trip, so `next` arrives as a query parameter. An anonymous request that reaches the view anywhere other than `settings.LOGIN_URL` is redirected to `LOGIN_URL` with its query string, so it goes through the gateway's login rather than on to `next` unauthenticated.
+
+For first-login handling, subclass it and override `is_first_login` (and, as needed, `handle_first_login`, `get_onboarding_url`, `should_skip_onboarding` and `get_onboarding_redirect_url`). A first login goes to the onboarding URL with `next` set to `?signup_next=` (or `?next=`), unless `?skip_onboarding=` is set to anything but `0`. `handle_first_login` runs on every first login, including one that skips onboarding, so a side effect that should only happen when onboarding is shown (e.g. marking it complete) belongs in `get_onboarding_redirect_url`.
+
+The middleware no longer copies `?next=` into a `next` cookie on every response. If your app read that cookie, read `?next=` instead.
 
 > If your app uses Django Channels, make sure to read through the `README-channels.md` too.
