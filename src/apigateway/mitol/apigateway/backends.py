@@ -163,7 +163,7 @@ def _save_changed_columns(instance, before: dict) -> list[str]:
             list(kept),
             instance._meta.label,  # noqa: SLF001
             instance.pk,
-            sorted({str(name) for name in kept.values()}),
+            sorted({name for name in kept.values() if name}) or "an unnamed constraint",
         )
     return [column for column in changed if column not in kept]
 

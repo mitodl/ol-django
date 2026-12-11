@@ -334,6 +334,23 @@ def test_authenticate_saves_other_changes_on_unique_conflict(settings, caplog):
 
 
 @pytest.mark.django_db
+def test_configure_user_logs_unnamed_constraint_without_none(settings, caplog, mocker):
+    """A driver that gives no constraint name doesn't log the string "None"."""
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    mocker.patch("mitol.apigateway.backends._constraint_name", return_value=None)
+    SsoUserFactory.create(username="taken")
+    test_user = SsoUserFactory.create()
+    _, user_info = generate_fake_apisix_payload(user=test_user)
+    request = _userinfo_request({**user_info, "preferred_username": "taken"})
+
+    with caplog.at_level(logging.ERROR, logger="mitol.apigateway.backends"):
+        ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
+
+    assert "the new values violate an unnamed constraint" in caplog.text
+    assert "None" not in caplog.text
+
+
+@pytest.mark.django_db
 def test_configure_user_instance_matches_row_after_partial_conflict(settings):
     """
     When a column after a saved one fails, a post_save receiver never sees the
