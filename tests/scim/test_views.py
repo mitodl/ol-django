@@ -110,6 +110,15 @@ def _patch_operation(user, data, fields_to_patch, bulk_id_gen):
     """Operation for a bulk PUT"""
 
     def _expected_patch_value(field):
+        if (
+            field == "username"
+            and "username" not in fields_to_patch
+            and "email" in fields_to_patch
+            and user.username.lower() == user.email.lower()
+            and data.email.lower() != user.email.lower()
+        ):
+            # a username that was the email moves to the patched email
+            return data.email.lower()
         field_getter = operator.attrgetter(field)
         return field_getter(data if field in fields_to_patch else user)
 
@@ -1827,20 +1836,55 @@ def test_scim_user_patch_email_change_with_path_moves_username(scim_client):
     assert user.username == "new@example.com"
 
 
-def test_scim_user_patch_email_change_keeps_a_sent_username(scim_client):
-    """A userName in the same PATCH is taken as sent"""
+@pytest.mark.parametrize("sent_username", ["chosen", "old@example.com"])
+@pytest.mark.parametrize("username_first", [True, False])
+def test_scim_user_patch_email_change_keeps_a_sent_username(
+    scim_client, sent_username, username_first
+):
+    """A userName anywhere in the same PATCH is taken as sent"""
     user = UserFactory.create(email="old@example.com", username="old@example.com")
+    attrs = [("userName", sent_username), ("emails", _emails("new@example.com"))]
+    if not username_first:
+        attrs.reverse()
 
-    resp = _patch_replace(
-        scim_client,
-        user,
-        {"emails": _emails("new@example.com"), "userName": "chosen"},
-    )
+    resp = _patch_replace(scim_client, user, dict(attrs))
 
     assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
     user.refresh_from_db()
     assert user.email == "new@example.com"
-    assert user.username == "chosen"
+    assert user.username == sent_username
+
+
+@pytest.mark.parametrize("username_first", [True, False])
+def test_scim_user_patch_email_change_keeps_a_username_sent_in_another_op(
+    scim_client, username_first
+):
+    """A userName in a separate operation of the same PATCH is taken as sent"""
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+    ops = [
+        {"op": "replace", "path": "userName", "value": "old@example.com"},
+        {"op": "replace", "path": "emails", "value": _emails("new@example.com")},
+    ]
+    if not username_first:
+        ops.reverse()
+
+    resp = _patch_ops(scim_client, user, ops)
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.email == "new@example.com"
+    assert user.username == "old@example.com"
+
+
+def test_scim_user_patch_email_change_moves_a_mixed_case_username(scim_client):
+    """A username that was the old email in another case moves too"""
+    user = UserFactory.create(email="Old@Example.com", username="old@EXAMPLE.com")
+
+    resp = _patch_replace(scim_client, user, {"emails": _emails("new@example.com")})
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.username == "new@example.com"
 
 
 def test_scim_user_patch_email_change_keeps_a_username_that_was_not_the_email(

@@ -449,9 +449,6 @@ class UserAdapter(SCIMUser):
                 msg = f"PATCH with a filtered path is not supported: {sent_path}"
                 raise exceptions.NotImplementedError(msg)
 
-        email_before = self.obj.email
-        username_before = self.obj.username
-
         for nested_path, nested_value in items:
             if (
                 not self._dispatch_replace_nested_path(nested_path, nested_value)
@@ -461,18 +458,41 @@ class UserAdapter(SCIMUser):
                     "Ignoring SCIM update for path: %s", nested_path.first_path
                 )
 
-        username_sent = any(
-            nested_path.first_path == ("userName", None, None)
-            and isinstance(nested_value, str)
-            and nested_value.strip()
-            for nested_path, nested_value in items
-        )
-        if not username_sent:
-            self._follow_email_with_username(email_before, username_before)
-
         self.save()
 
-    def _follow_email_with_username(self, email_before: str, username_before: str):
+    def handle_operations(self, operations):
+        """
+        Apply a PATCH request's operations, then move the username to a new email.
+
+        django_scim hands ``handle_replace`` one attribute at a time, so only
+        here is the whole request in view: whether it changed the email, and
+        whether it also sent a ``userName``.
+
+        :param operations: the PATCH request's ``Operations`` list
+        """
+        email_before = self.obj.email
+        username_before = self.obj.username
+
+        super().handle_operations(operations)
+
+        username_sent = any(
+            operation.get("op", "").lower() == "replace"
+            and path.first_path == ("userName", None, None)
+            and isinstance(value, str)
+            and value.strip()
+            for operation in operations
+            for path, value in self.parse_path_and_values(
+                operation.get("path"), operation.get("value")
+            )
+        )
+        if not username_sent and self._follow_email_with_username(
+            email_before, username_before
+        ):
+            self.save()
+
+    def _follow_email_with_username(
+        self, email_before: str, username_before: str
+    ) -> bool:
         """
         Move a username that was the user's email to the email a PATCH set.
 
@@ -483,16 +503,20 @@ class UserAdapter(SCIMUser):
         lookup for that user stops matching. A username that wasn't the old
         email is left alone, as is one another user already holds.
 
-        :param email_before: the email before this PATCH operation
-        :param username_before: the username before this PATCH operation
+        :param email_before: the email before the PATCH request
+        :param username_before: the username before the PATCH request
+        :returns: True if the username was changed (not yet saved)
+        :rtype: bool
         """
         new_username = (self.obj.email or "").lower()
+        old_email = (email_before or "").lower()
         if (
             not new_username
-            or new_username == (email_before or "").lower()
-            or username_before != (email_before or "").lower()
+            or new_username == old_email
+            or self.obj.username != username_before
+            or username_before.lower() != old_email
         ):
-            return
+            return False
 
         if (
             User.objects.exclude(pk=self.obj.pk)
@@ -504,7 +528,8 @@ class UserAdapter(SCIMUser):
                 "another user already has it as a username",
                 self.obj.id,
             )
-            return
+            return False
 
         self.obj.username = new_username
         self.obj.scim_username = new_username
+        return True
