@@ -10,8 +10,8 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.backends import RemoteUserBackend
 from django.contrib.auth.hashers import make_password
-from django.core.exceptions import FieldDoesNotExist
-from django.db import transaction
+from django.core.exceptions import FieldDoesNotExist, PermissionDenied
+from django.db import IntegrityError, transaction
 from django.db.models.functions import Lower
 from django.utils import timezone
 from mitol.apigateway.api import decode_x_header, mapped_field_name
@@ -36,11 +36,27 @@ def _save_changed(instance, changed: list[str]):
     a timestamp like updated_on would otherwise go stale.
     """
     auto_now = [
-        field.attname
-        for field in instance._meta.concrete_fields  # noqa: SLF001
-        if getattr(field, "auto_now", False) and field.attname not in changed
+        column for column in _auto_now_columns(instance) if column not in changed
     ]
     instance.save(update_fields=[*changed, *auto_now])
+
+
+def _auto_now_columns(instance) -> list[str]:
+    """Return the attnames of the instance's auto_now columns."""
+    return [
+        field.attname
+        for field in instance._meta.concrete_fields  # noqa: SLF001
+        if getattr(field, "auto_now", False)
+    ]
+
+
+def _constraint_name(exc: IntegrityError) -> str | None:
+    """
+    Return the violated constraint's name, if the database driver gives one.
+
+    The name, unlike the error's message, carries no column values.
+    """
+    return getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None)
 
 
 def _field_value(model, name: str, value):
@@ -111,6 +127,15 @@ def _save_changed_columns(instance, before: dict) -> list[str]:
     Comparing columns rather than mapped names lets a mapped settable property
     save the columns it changed; update_fields accepts only concrete fields.
 
+    A new value can violate a constraint, e.g. an email the identity provider
+    moved from one account to another before the other account's row here was
+    updated. The changes are then applied and saved one column at a time, each
+    in a savepoint. A column whose value fails keeps its stored value, the
+    other changes (a deactivation among them) still land, and the caller keeps
+    authenticating the user it already found by the lookup field instead of
+    failing the login over a profile update. Which column fails a constraint
+    spanning several columns depends on the order they are tried in.
+
     :param instance: the model instance after the mapped values were applied
     :param before: the instance's column values from _column_values()
     :returns: the attnames that changed and were saved
@@ -120,9 +145,63 @@ def _save_changed_columns(instance, before: dict) -> list[str]:
         for column, value in _column_values(instance).items()
         if value != before[column]
     ]
-    if changed:
-        _save_changed(instance, changed)
-    return changed
+    if not changed:
+        return changed
+    try:
+        with transaction.atomic():
+            _save_changed(instance, changed)
+    except IntegrityError:
+        kept = _save_columns_separately(instance, before, changed)
+    else:
+        return changed
+
+    if kept:
+        # Column and constraint names only: the values and the error's message
+        # can carry an email.
+        log.error(
+            "configure_user: kept the stored %s of %s pk=%s, the new values violate %s",
+            list(kept),
+            instance._meta.label,  # noqa: SLF001
+            instance.pk,
+            sorted({name for name in kept.values() if name}) or "an unnamed constraint",
+        )
+    return [column for column in changed if column not in kept]
+
+
+def _save_columns_separately(instance, before: dict, changed: list[str]) -> dict:
+    """
+    Apply and save each changed column on its own, each in a savepoint.
+
+    The instance starts from its stored values and takes each new value only
+    as it is saved, so a post_save receiver never sees a value that won't be
+    saved.
+
+    Each column is its own save, so the model's pre_save and post_save
+    receivers fire once per column rather than once for the update, and
+    pre_save also fires for each save that fails, the first full attempt
+    included. This happens only after a conflict; an update that saves in one
+    go sends each signal once.
+
+    :returns: the columns that kept their stored values, mapped to the name of
+        the constraint each violated (None if the driver gives none)
+    """
+    new_values = {column: getattr(instance, column) for column in changed}
+    for column in changed:
+        setattr(instance, column, before[column])
+    kept = {}
+    for column in changed:
+        setattr(instance, column, new_values[column])
+        try:
+            with transaction.atomic():
+                _save_changed(instance, [column])
+        except IntegrityError as exc:
+            setattr(instance, column, before[column])
+            kept[column] = _constraint_name(exc)
+    # A failed save's pre_save stamped the auto_now columns on the instance only.
+    auto_now = _auto_now_columns(instance)
+    if auto_now:
+        instance.refresh_from_db(fields=auto_now)
+    return kept
 
 
 class RemoteUserCustomFieldBackend(RemoteUserBackend):
@@ -435,6 +514,9 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
         a mapped settable property (e.g. a name split into first and last)
         saves the columns it changed, and one whose getter normalizes the value
         it was given doesn't write on every request.
+
+        :raises PermissionDenied: if a deactivation violated a constraint and
+            kept the stored is_active, so the user isn't authenticated as active
         """
         before = _column_values(user)
 
@@ -452,7 +534,16 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
 
             _set_mapped_value(user, field_name, value)
 
+        deactivating = (
+            "is_active" in before and before["is_active"] and not user.is_active
+        )
         changed = _save_changed_columns(user, before)
+        if deactivating and "is_active" not in changed:
+            msg = (
+                f"configure_user: the deactivation of {user._meta.label} "  # noqa: SLF001
+                f"pk={user.pk} violates a constraint and was not saved"
+            )
+            raise PermissionDenied(msg)
         if changed:
             log.debug("configure_user: Updated user %s fields %s", user, changed)
 

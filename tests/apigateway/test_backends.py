@@ -3,14 +3,15 @@
 import base64
 import datetime
 import json
+import logging
 
 import faker
 import pytest
 from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import is_password_usable
-from django.db import connection, transaction
-from django.db.models.signals import post_save
+from django.db import IntegrityError, connection, transaction
+from django.db.models.signals import post_save, pre_save
 from django.test.utils import CaptureQueriesContext
 from main.utils import generate_apisix_request, generate_fake_apisix_payload
 from mitol.apigateway.backends import (
@@ -278,6 +279,156 @@ def test_configure_user_updates_only_changed_columns(settings):
     test_user.refresh_from_db()
     assert test_user.email == "changed@example.com"
     assert test_user.updated_on > updated_on
+
+
+@pytest.mark.django_db
+def test_configure_user_keeps_stored_value_on_unique_conflict(settings, caplog):
+    """A new value taken by another row leaves the user as stored, unsaved."""
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    SsoUserFactory.create(username="taken")
+    test_user = SsoUserFactory.create()
+    username, updated_on = test_user.username, test_user.updated_on
+    _, user_info = generate_fake_apisix_payload(user=test_user)
+    request = _userinfo_request({**user_info, "preferred_username": "taken"})
+
+    with caplog.at_level(logging.ERROR, logger="mitol.apigateway.backends"):
+        result = ApisixRemoteUserBackend().configure_user(
+            request, test_user, created=False
+        )
+
+    assert result is test_user
+    assert (test_user.username, test_user.updated_on) == (username, updated_on)
+    test_user.refresh_from_db()
+    assert (test_user.username, test_user.updated_on) == (username, updated_on)
+    [record] = caplog.records
+    assert record.levelno == logging.ERROR
+    assert f"['username'] of {User._meta.label} pk={test_user.pk}" in caplog.text  # noqa: SLF001
+    assert "users_user_username_key" in caplog.text
+    assert "taken" not in caplog.text
+
+
+@pytest.mark.django_db
+def test_authenticate_saves_other_changes_on_unique_conflict(settings, caplog):
+    """
+    The user found by sub authenticates when one mapped value conflicts, and
+    the other changes still save, so the failed write didn't abort the
+    authentication transaction.
+    """
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    SsoUserFactory.create(username="taken")
+    test_user = SsoUserFactory.create()
+    username = test_user.username
+    _, user_info = generate_fake_apisix_payload(user=test_user)
+    request = _userinfo_request(
+        {**user_info, "preferred_username": "taken", "email": "moved@example.com"}
+    )
+
+    result = ApisixRemoteUserBackend().authenticate(
+        request, remote_user=test_user.global_id
+    )
+
+    assert result == test_user
+    test_user.refresh_from_db()
+    assert (test_user.username, test_user.email) == (username, "moved@example.com")
+    assert "kept the stored ['username'] of" in caplog.text
+
+
+@pytest.mark.django_db
+def test_configure_user_logs_unnamed_constraint_without_none(settings, caplog, mocker):
+    """A driver that gives no constraint name doesn't log the string "None"."""
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    mocker.patch("mitol.apigateway.backends._constraint_name", return_value=None)
+    SsoUserFactory.create(username="taken")
+    test_user = SsoUserFactory.create()
+    _, user_info = generate_fake_apisix_payload(user=test_user)
+    request = _userinfo_request({**user_info, "preferred_username": "taken"})
+
+    with caplog.at_level(logging.ERROR, logger="mitol.apigateway.backends"):
+        ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
+
+    assert "the new values violate an unnamed constraint" in caplog.text
+    assert "None" not in caplog.text
+
+
+@pytest.mark.django_db
+def test_authenticate_fails_when_deactivation_violates_a_constraint(settings):
+    """
+    A deactivation that a constraint rejects on its own (e.g. one that needs a
+    timestamp saved with it) fails authentication rather than leaving the
+    user active, and the transaction rolls back the other changes.
+    """
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {
+            "sub": "global_id",
+            "preferred_username": "username",
+            "given_name": "first_name",
+            "active": "is_active",
+        },
+        "additional_models": {},
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    SsoUserFactory.create(username="taken")
+    test_user = SsoUserFactory.create(first_name="Old", is_active=True)
+    request = _userinfo_request(
+        {
+            "sub": test_user.global_id,
+            "preferred_username": "taken",
+            "given_name": "New",
+            "active": False,
+        }
+    )
+
+    def reject_is_active(sender, instance, update_fields, **kwargs):  # noqa: ARG001
+        if update_fields and "is_active" in update_fields:
+            msg = "is_active needs a deactivation timestamp"
+            raise IntegrityError(msg)
+
+    pre_save.connect(reject_is_active, sender=User)
+    try:
+        result = ApisixRemoteUserBackend().authenticate(
+            request, remote_user=test_user.global_id
+        )
+    finally:
+        pre_save.disconnect(reject_is_active, sender=User)
+
+    assert result is None
+    test_user.refresh_from_db()
+    assert (test_user.is_active, test_user.first_name) == (True, "Old")
+
+
+@pytest.mark.django_db
+def test_configure_user_instance_matches_row_after_partial_conflict(settings):
+    """
+    When a column after a saved one fails, a post_save receiver never sees the
+    rejected value, and the instance's auto_now timestamp is the row's, not
+    the one the failed save stamped.
+    """
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {"given_name": "first_name", "sub": "global_id"},
+        "additional_models": {},
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    other = SsoUserFactory.create()
+    test_user = SsoUserFactory.create(first_name="Old")
+    global_id = test_user.global_id
+    request = _userinfo_request({"sub": other.global_id, "given_name": "New"})
+
+    seen = []
+
+    def record_save(sender, instance, **kwargs):  # noqa: ARG001
+        seen.append(instance.global_id)
+
+    post_save.connect(record_save, sender=User)
+    try:
+        ApisixRemoteUserBackend().configure_user(request, test_user, created=False)
+    finally:
+        post_save.disconnect(record_save, sender=User)
+
+    stored = User.objects.get(pk=test_user.pk)
+    assert (stored.first_name, stored.global_id) == ("New", global_id)
+    assert (test_user.first_name, test_user.global_id) == ("New", global_id)
+    assert seen == [global_id]
+    assert test_user.updated_on == stored.updated_on
 
 
 @pytest.mark.django_db
