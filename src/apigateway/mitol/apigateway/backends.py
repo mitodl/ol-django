@@ -10,7 +10,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.backends import RemoteUserBackend
 from django.contrib.auth.hashers import make_password
-from django.core.exceptions import FieldDoesNotExist
+from django.core.exceptions import FieldDoesNotExist, PermissionDenied
 from django.db import IntegrityError, transaction
 from django.db.models.functions import Lower
 from django.utils import timezone
@@ -508,6 +508,9 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
         a mapped settable property (e.g. a name split into first and last)
         saves the columns it changed, and one whose getter normalizes the value
         it was given doesn't write on every request.
+
+        :raises PermissionDenied: if a deactivation violated a constraint and
+            kept the stored is_active, so the user isn't authenticated as active
         """
         before = _column_values(user)
 
@@ -525,7 +528,16 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
 
             _set_mapped_value(user, field_name, value)
 
+        deactivating = (
+            "is_active" in before and before["is_active"] and not user.is_active
+        )
         changed = _save_changed_columns(user, before)
+        if deactivating and "is_active" not in changed:
+            msg = (
+                f"configure_user: the deactivation of {user._meta.label} "  # noqa: SLF001
+                f"pk={user.pk} violates a constraint and was not saved"
+            )
+            raise PermissionDenied(msg)
         if changed:
             log.debug("configure_user: Updated user %s fields %s", user, changed)
 

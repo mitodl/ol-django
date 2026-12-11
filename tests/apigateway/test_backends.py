@@ -10,8 +10,8 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import is_password_usable
-from django.db import connection, transaction
-from django.db.models.signals import post_save
+from django.db import IntegrityError, connection, transaction
+from django.db.models.signals import post_save, pre_save
 from django.test.utils import CaptureQueriesContext
 from main.utils import generate_apisix_request, generate_fake_apisix_payload
 from mitol.apigateway.backends import (
@@ -348,6 +348,52 @@ def test_configure_user_logs_unnamed_constraint_without_none(settings, caplog, m
 
     assert "the new values violate an unnamed constraint" in caplog.text
     assert "None" not in caplog.text
+
+
+@pytest.mark.django_db
+def test_authenticate_fails_when_deactivation_violates_a_constraint(settings):
+    """
+    A deactivation that a constraint rejects on its own (e.g. one that needs a
+    timestamp saved with it) fails authentication rather than leaving the
+    user active, and the transaction rolls back the other changes.
+    """
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {
+            "sub": "global_id",
+            "preferred_username": "username",
+            "given_name": "first_name",
+            "active": "is_active",
+        },
+        "additional_models": {},
+    }
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = True
+    SsoUserFactory.create(username="taken")
+    test_user = SsoUserFactory.create(first_name="Old", is_active=True)
+    request = _userinfo_request(
+        {
+            "sub": test_user.global_id,
+            "preferred_username": "taken",
+            "given_name": "New",
+            "active": False,
+        }
+    )
+
+    def reject_is_active(sender, instance, update_fields, **kwargs):  # noqa: ARG001
+        if update_fields and "is_active" in update_fields:
+            msg = "is_active needs a deactivation timestamp"
+            raise IntegrityError(msg)
+
+    pre_save.connect(reject_is_active, sender=User)
+    try:
+        result = ApisixRemoteUserBackend().authenticate(
+            request, remote_user=test_user.global_id
+        )
+    finally:
+        pre_save.disconnect(reject_is_active, sender=User)
+
+    assert result is None
+    test_user.refresh_from_db()
+    assert (test_user.is_active, test_user.first_name) == (True, "Old")
 
 
 @pytest.mark.django_db
