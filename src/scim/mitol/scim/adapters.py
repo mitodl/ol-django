@@ -449,6 +449,9 @@ class UserAdapter(SCIMUser):
                 msg = f"PATCH with a filtered path is not supported: {sent_path}"
                 raise exceptions.NotImplementedError(msg)
 
+        email_before = self.obj.email
+        username_before = self.obj.username
+
         for nested_path, nested_value in items:
             if (
                 not self._dispatch_replace_nested_path(nested_path, nested_value)
@@ -458,4 +461,50 @@ class UserAdapter(SCIMUser):
                     "Ignoring SCIM update for path: %s", nested_path.first_path
                 )
 
+        username_sent = any(
+            nested_path.first_path == ("userName", None, None)
+            and isinstance(nested_value, str)
+            and nested_value.strip()
+            for nested_path, nested_value in items
+        )
+        if not username_sent:
+            self._follow_email_with_username(email_before, username_before)
+
         self.save()
+
+    def _follow_email_with_username(self, email_before: str, username_before: str):
+        """
+        Move a username that was the user's email to the email a PATCH set.
+
+        Keycloak realms with email as username change the username along with
+        the email, but scim-for-keycloak's PATCH for an email change carries
+        no userName, or a null one, which is ignored. Without this the user
+        keeps the old email as username, and the plugin's ``userName eq``
+        lookup for that user stops matching. A username that wasn't the old
+        email is left alone, as is one another user already holds.
+
+        :param email_before: the email before this PATCH operation
+        :param username_before: the username before this PATCH operation
+        """
+        new_username = (self.obj.email or "").lower()
+        if (
+            not new_username
+            or new_username == (email_before or "").lower()
+            or username_before != (email_before or "").lower()
+        ):
+            return
+
+        if (
+            User.objects.exclude(pk=self.obj.pk)
+            .filter(username__iexact=new_username)
+            .exists()
+        ):
+            logger.warning(
+                "Not moving user id %i's username to their new email, "
+                "another user already has it as a username",
+                self.obj.id,
+            )
+            return
+
+        self.obj.username = new_username
+        self.obj.scim_username = new_username

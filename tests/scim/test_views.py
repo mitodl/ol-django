@@ -1785,3 +1785,86 @@ def test_scim_bulk_integrity_error_is_redacted(scim_client):
     assert operation["response"]["detail"] == INTEGRITY_ERROR_DETAIL
     assert "DETAIL" not in body
     assert existing.username not in body
+
+
+def _emails(value):
+    """Return a SCIM emails attribute holding one primary address"""
+    return [{"value": value, "primary": True}]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"emails": _emails("New.Address@example.com")},
+        {"emails": _emails("New.Address@example.com"), "userName": None},
+    ],
+)
+def test_scim_user_patch_email_change_moves_username(scim_client, value):
+    """A username that was the old email follows the new one"""
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+
+    resp = _patch_replace(scim_client, user, value)
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.email == "New.Address@example.com"
+    assert user.username == "new.address@example.com"
+    assert user.scim_username == "new.address@example.com"
+
+
+def test_scim_user_patch_email_change_with_path_moves_username(scim_client):
+    """The spec-compliant form of an email change moves the username too"""
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+
+    resp = _patch_ops(
+        scim_client,
+        user,
+        [{"op": "replace", "path": "emails", "value": _emails("new@example.com")}],
+    )
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.username == "new@example.com"
+
+
+def test_scim_user_patch_email_change_keeps_a_sent_username(scim_client):
+    """A userName in the same PATCH is taken as sent"""
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+
+    resp = _patch_replace(
+        scim_client,
+        user,
+        {"emails": _emails("new@example.com"), "userName": "chosen"},
+    )
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.email == "new@example.com"
+    assert user.username == "chosen"
+
+
+def test_scim_user_patch_email_change_keeps_a_username_that_was_not_the_email(
+    scim_client,
+):
+    """Only a username that tracked the email moves with it"""
+    user = UserFactory.create(email="old@example.com", username="handle")
+
+    resp = _patch_replace(scim_client, user, {"emails": _emails("new@example.com")})
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.email == "new@example.com"
+    assert user.username == "handle"
+
+
+def test_scim_user_patch_email_change_keeps_username_on_collision(scim_client):
+    """The email still updates when another user holds it as a username"""
+    UserFactory.create(email="other@example.com", username="New@example.com")
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+
+    resp = _patch_replace(scim_client, user, {"emails": _emails("new@example.com")})
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.email == "new@example.com"
+    assert user.username == "old@example.com"
