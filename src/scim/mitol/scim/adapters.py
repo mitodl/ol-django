@@ -459,3 +459,90 @@ class UserAdapter(SCIMUser):
                 )
 
         self.save()
+
+    def handle_operations(self, operations):
+        """
+        Apply a PATCH request's operations, then move the username to a new email.
+
+        django_scim hands ``handle_replace`` one attribute at a time, so only
+        here is the whole request in view: whether it changed the email, and
+        whether it also sent a ``userName``.
+
+        :param operations: the PATCH request's ``Operations`` list
+        """
+        email_before = self.obj.email
+        username_before = self.obj.username
+
+        super().handle_operations(operations)
+
+        username_sent = any(
+            operation.get("op", "").lower() == "replace"
+            and path.first_path == ("userName", None, None)
+            and isinstance(value, str)
+            and value.strip()
+            for operation in operations
+            for path, value in self.parse_path_and_values(
+                operation.get("path"), operation.get("value")
+            )
+        )
+        if not username_sent and self._follow_email_with_username(
+            email_before, username_before
+        ):
+            self.save()
+
+    def _follow_email_with_username(
+        self, email_before: str, username_before: str
+    ) -> bool:
+        """
+        Move a username that was the user's email to the email a PATCH set.
+
+        Keycloak realms with email as username change the username along with
+        the email, but scim-for-keycloak's PATCH for an email change carries
+        no userName, or a null one, which is ignored. Without this the user
+        keeps the old email as username, and the plugin's ``userName eq``
+        lookup for that user stops matching. A username that wasn't the old
+        email is left alone, as is one another user already holds.
+
+        :param email_before: the email before the PATCH request
+        :param username_before: the username before the PATCH request
+        :returns: True if the username was changed (not yet saved)
+        :rtype: bool
+        """
+        new_username = (self.obj.email or "").lower()
+        old_email = (email_before or "").lower()
+        if (
+            not new_username
+            or new_username == old_email
+            or self.obj.username != username_before
+            or username_before.lower() != old_email
+        ):
+            return False
+
+        # an email can be longer than the username column (254 vs. Django's
+        # default 150), and saving it would fail the whole PATCH
+        for attname in ("username", "scim_username"):
+            max_length = self.obj._meta.get_field(attname).max_length  # noqa: SLF001
+            if max_length is not None and len(new_username) > max_length:
+                logger.warning(
+                    "Not moving user id %i's username to their new email, "
+                    "it is longer than %s allows",
+                    self.obj.id,
+                    attname,
+                )
+                return False
+
+        if (
+            User.objects.exclude(pk=self.obj.pk)
+            .filter(username__iexact=new_username)
+            .exists()
+        ):
+            logger.warning(
+                "Not moving user id %i's username to their new email, "
+                "another user already has it as a username",
+                self.obj.id,
+            )
+            return False
+
+        self.obj.username = new_username
+        self.obj.scim_username = new_username
+        return True

@@ -110,6 +110,15 @@ def _patch_operation(user, data, fields_to_patch, bulk_id_gen):
     """Operation for a bulk PUT"""
 
     def _expected_patch_value(field):
+        if (
+            field == "username"
+            and "username" not in fields_to_patch
+            and "email" in fields_to_patch
+            and user.username.lower() == user.email.lower()
+            and data.email.lower() != user.email.lower()
+        ):
+            # a username that was the email moves to the patched email
+            return data.email.lower()
         field_getter = operator.attrgetter(field)
         return field_getter(data if field in fields_to_patch else user)
 
@@ -1785,3 +1794,138 @@ def test_scim_bulk_integrity_error_is_redacted(scim_client):
     assert operation["response"]["detail"] == INTEGRITY_ERROR_DETAIL
     assert "DETAIL" not in body
     assert existing.username not in body
+
+
+def _emails(value):
+    """Return a SCIM emails attribute holding one primary address"""
+    return [{"value": value, "primary": True}]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"emails": _emails("New.Address@example.com")},
+        {"emails": _emails("New.Address@example.com"), "userName": None},
+    ],
+)
+def test_scim_user_patch_email_change_moves_username(scim_client, value):
+    """A username that was the old email follows the new one"""
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+
+    resp = _patch_replace(scim_client, user, value)
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.email == "New.Address@example.com"
+    assert user.username == "new.address@example.com"
+    assert user.scim_username == "new.address@example.com"
+
+
+def test_scim_user_patch_email_change_with_path_moves_username(scim_client):
+    """The spec-compliant form of an email change moves the username too"""
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+
+    resp = _patch_ops(
+        scim_client,
+        user,
+        [{"op": "replace", "path": "emails", "value": _emails("new@example.com")}],
+    )
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.username == "new@example.com"
+
+
+@pytest.mark.parametrize("sent_username", ["chosen", "old@example.com"])
+@pytest.mark.parametrize("username_first", [True, False])
+def test_scim_user_patch_email_change_keeps_a_sent_username(
+    scim_client, sent_username, username_first
+):
+    """A userName anywhere in the same PATCH is taken as sent"""
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+    attrs = [("userName", sent_username), ("emails", _emails("new@example.com"))]
+    if not username_first:
+        attrs.reverse()
+
+    resp = _patch_replace(scim_client, user, dict(attrs))
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.email == "new@example.com"
+    assert user.username == sent_username
+
+
+@pytest.mark.parametrize("username_first", [True, False])
+def test_scim_user_patch_email_change_keeps_a_username_sent_in_another_op(
+    scim_client, username_first
+):
+    """A userName in a separate operation of the same PATCH is taken as sent"""
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+    ops = [
+        {"op": "replace", "path": "userName", "value": "old@example.com"},
+        {"op": "replace", "path": "emails", "value": _emails("new@example.com")},
+    ]
+    if not username_first:
+        ops.reverse()
+
+    resp = _patch_ops(scim_client, user, ops)
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.email == "new@example.com"
+    assert user.username == "old@example.com"
+
+
+def test_scim_user_patch_email_change_moves_a_mixed_case_username(scim_client):
+    """A username that was the old email in another case moves too"""
+    user = UserFactory.create(email="Old@Example.com", username="old@EXAMPLE.com")
+
+    resp = _patch_replace(scim_client, user, {"emails": _emails("new@example.com")})
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.username == "new@example.com"
+
+
+def test_scim_user_patch_email_change_keeps_a_username_that_was_not_the_email(
+    scim_client,
+):
+    """Only a username that tracked the email moves with it"""
+    user = UserFactory.create(email="old@example.com", username="handle")
+
+    resp = _patch_replace(scim_client, user, {"emails": _emails("new@example.com")})
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.email == "new@example.com"
+    assert user.username == "handle"
+
+
+def test_scim_user_patch_email_change_keeps_username_on_collision(scim_client):
+    """The email still updates when another user holds it as a username"""
+    UserFactory.create(email="other@example.com", username="New@example.com")
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+
+    resp = _patch_replace(scim_client, user, {"emails": _emails("new@example.com")})
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.email == "new@example.com"
+    assert user.username == "old@example.com"
+
+
+def test_scim_user_patch_email_change_keeps_username_when_email_is_too_long(
+    scim_client,
+):
+    """The email still updates when it won't fit the username column"""
+    long_email = f"{'a' * 60}@{'b' * 60}.{'c' * 60}.com"
+    username_max_length = User._meta.get_field("username").max_length  # noqa: SLF001
+    assert len(long_email) > username_max_length
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+
+    resp = _patch_replace(scim_client, user, {"emails": _emails(long_email)})
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.email == long_email
+    assert user.username == "old@example.com"
