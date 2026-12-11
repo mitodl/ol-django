@@ -518,6 +518,19 @@ class UserAdapter(SCIMUser):
         ):
             return False
 
+        # an email can be longer than the username column (254 vs. Django's
+        # default 150), and saving it would fail the whole PATCH
+        for attname in ("username", "scim_username"):
+            max_length = self.obj._meta.get_field(attname).max_length  # noqa: SLF001
+            if max_length is not None and len(new_username) > max_length:
+                logger.warning(
+                    "Not moving user id %i's username to their new email, "
+                    "it is longer than %s allows",
+                    self.obj.id,
+                    attname,
+                )
+                return False
+
         if (
             User.objects.exclude(pk=self.obj.pk)
             .filter(username__iexact=new_username)

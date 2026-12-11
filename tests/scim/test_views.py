@@ -1912,3 +1912,20 @@ def test_scim_user_patch_email_change_keeps_username_on_collision(scim_client):
     user.refresh_from_db()
     assert user.email == "new@example.com"
     assert user.username == "old@example.com"
+
+
+def test_scim_user_patch_email_change_keeps_username_when_email_is_too_long(
+    scim_client,
+):
+    """The email still updates when it won't fit the username column"""
+    long_email = f"{'a' * 60}@{'b' * 60}.{'c' * 60}.com"
+    username_max_length = User._meta.get_field("username").max_length  # noqa: SLF001
+    assert len(long_email) > username_max_length
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+
+    resp = _patch_replace(scim_client, user, {"emails": _emails(long_email)})
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    user.refresh_from_db()
+    assert user.email == long_email
+    assert user.username == "old@example.com"
