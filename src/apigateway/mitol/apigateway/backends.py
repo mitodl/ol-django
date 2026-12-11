@@ -176,6 +176,12 @@ def _save_columns_separately(instance, before: dict, changed: list[str]) -> dict
     as it is saved, so a post_save receiver never sees a value that won't be
     saved.
 
+    Each column is its own save, so the model's pre_save and post_save
+    receivers fire once per column rather than once for the update, and
+    pre_save also fires for each save that fails, the first full attempt
+    included. This happens only after a conflict; an update that saves in one
+    go sends each signal once.
+
     :returns: the columns that kept their stored values, mapped to the name of
         the constraint each violated (None if the driver gives none)
     """
