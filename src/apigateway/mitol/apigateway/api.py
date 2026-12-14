@@ -88,10 +88,17 @@ def get_user_id_from_userinfo_header(request: HttpRequest | dict) -> str | None:
 
     decoded_headers = decode_x_header(request)
 
-    if not decoded_headers:
+    if decoded_headers is None:
         return None
 
-    return decoded_headers.get(settings.MITOL_APIGATEWAY_USERINFO_ID_FIELD, None)
+    user_id = decoded_headers.get(settings.MITOL_APIGATEWAY_USERINFO_ID_FIELD)
+    if not user_id:
+        log.warning(
+            "%s header has no %s field",
+            settings.MITOL_APIGATEWAY_USERINFO_HEADER_NAME,
+            settings.MITOL_APIGATEWAY_USERINFO_ID_FIELD,
+        )
+    return user_id
 
 
 def get_username_from_userinfo_header(request: HttpRequest | dict) -> str | None:

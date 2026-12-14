@@ -85,6 +85,19 @@ def test_decode_x_header_malformed(caplog, obj_type, raw_header):
     assert any(record.levelname == "WARNING" for record in caplog.records)
 
 
+@pytest.mark.parametrize("obj_type", ["request", "scope"])
+@pytest.mark.parametrize("user_info", [{}, {"email": "no-id@example.com"}])
+def test_get_user_id_warns_without_id_field(caplog, obj_type, user_info):
+    """A decoded header with no ID field logs a warning naming the field."""
+
+    payload = base64.b64encode(json.dumps(user_info).encode()).decode()
+    request = generate_apisix_request(obj_type, payload)
+
+    assert api.get_user_id_from_userinfo_header(request) is None
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert settings.MITOL_APIGATEWAY_USERINFO_ID_FIELD in caplog.text
+
+
 def test_get_username_honors_lookup_field(settings):
     """The username lookup uses MITOL_APIGATEWAY_USER_LOOKUP_FIELD."""
 
