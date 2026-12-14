@@ -389,6 +389,21 @@ def test_middleware_same_user_without_login_session():
     assert request.user.pk == test_user.pk
 
 
+@pytest.mark.usefixtures("apisix_backend")
+def test_middleware_same_user_with_stale_session_backend():
+    """A session naming a backend that no longer imports doesn't raise."""
+    test_user = SsoUserFactory.create()
+    _, user_info = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", encode_payload(user_info))
+    request.user = test_user
+    request.session[auth.BACKEND_SESSION_KEY] = "gone.Backend"
+
+    middleware = ApisixUserMiddleware(lambda req: HttpResponse())  # noqa: ARG005
+    middleware.process_request(request)
+
+    assert request.user.pk == test_user.pk
+
+
 class ScimLookupBackend(ApisixRemoteUserBackend):
     """A backend that looks users up on scim_external_id, case-insensitively."""
 

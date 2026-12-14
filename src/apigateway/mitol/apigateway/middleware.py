@@ -3,6 +3,7 @@ Middleware to fetch the user out of the headers.
 Middleware for channels is in middleware_channels.py.
 """
 
+import contextlib
 import logging
 
 from asgiref.sync import iscoroutinefunction, sync_to_async
@@ -111,11 +112,16 @@ class ApisixUserMiddleware(RemoteUserMiddleware):
         Compares on the session backend's lookup field after its
         clean_username(), as strings, so a non-string lookup field (e.g. a
         UUIDField) or a backend that overrides either one still matches. A user
-        that some other middleware attached, with no login session, falls back
-        to the lookup field setting and the raw header value.
+        that some other middleware attached, with no login session or with a
+        session backend that no longer imports, falls back to the lookup field
+        setting and the raw header value.
         """
+        backend = None
         backend_path = request.session.get(auth.BACKEND_SESSION_KEY)
-        backend = auth.load_backend(backend_path) if backend_path else None
+        if backend_path:
+            # RemoteUserMiddleware._remove_invalid_user() tolerates this too.
+            with contextlib.suppress(ImportError):
+                backend = auth.load_backend(backend_path)
         lookup_field = getattr(
             backend, "lookup_field", settings.MITOL_APIGATEWAY_USER_LOOKUP_FIELD
         )
