@@ -293,6 +293,27 @@ def test_middleware_same_user_deactivated_logs_out_once(mocker):
     login_failed.assert_called_once()
 
 
+@pytest.mark.usefixtures("apisix_backend")
+def test_middleware_same_user_rejected_keeps_model_backend_session(mocker):
+    """
+    As in RemoteUserMiddleware, a rejected session user stays logged in when
+    the session came from a backend that isn't a RemoteUserBackend.
+    """
+    test_user = SsoUserFactory.create()
+    payload, _ = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+    auth.login(request, test_user, backend="django.contrib.auth.backends.ModelBackend")
+    request.session.save()
+    session_key = request.session.session_key
+    mocker.patch.object(auth, "authenticate", return_value=None)
+
+    middleware = ApisixUserMiddleware(lambda req: HttpResponse())  # noqa: ARG005
+    middleware.process_request(request)
+
+    assert request.user.pk == test_user.pk
+    assert request.session.session_key == session_key
+
+
 @pytest.mark.parametrize(
     "header",
     [
