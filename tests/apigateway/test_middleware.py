@@ -324,6 +324,20 @@ def test_persistent_middleware_keeps_session_on_unusable_header(mocker, header):
 
 
 @pytest.mark.usefixtures("apisix_backend")
+def test_middleware_ignores_server_remote_user_without_header():
+    """A REMOTE_USER the app server set, with no gateway header, logs no one in."""
+    test_user = SsoUserFactory.create()
+    request = generate_apisix_request("request", None)
+    request.META["REMOTE_USER"] = test_user.global_id
+
+    middleware = ApisixUserMiddleware(lambda req: HttpResponse())  # noqa: ARG005
+    middleware.process_request(request)
+
+    assert "REMOTE_USER" not in request.META
+    assert request.user.is_anonymous
+
+
+@pytest.mark.usefixtures("apisix_backend")
 def test_middleware_logs_out_on_unusable_header():
     """The non-persistent middleware still logs out on a header with no ID."""
     test_user = SsoUserFactory.create()
