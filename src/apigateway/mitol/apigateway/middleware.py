@@ -56,7 +56,12 @@ class ApisixUserMiddleware(RemoteUserMiddleware):
 
     def process_request(self, request):
         """
-        Modify the header to contain username, pass off to RemoteUserMiddleware.
+        Set REMOTE_USER from the userinfo header's ID and log that user in.
+
+        A missing header, or one with no usable ID, takes RemoteUserMiddleware's
+        missing-header path with any REMOTE_USER the app server set removed.
+        Otherwise a header for a user other than the session user is passed to
+        RemoteUserMiddleware.
 
         RemoteUserMiddleware only recognizes the session user as the header
         user by comparing on USERNAME_FIELD, while REMOTE_USER holds the value
@@ -66,7 +71,9 @@ class ApisixUserMiddleware(RemoteUserMiddleware):
         last_login. So when the session user already matches on the lookup
         field, the session is kept, but the user is still passed through
         authenticate() so the backend's configure_user runs on every request
-        (e.g. to apply userinfo updates or reconcile related data).
+        (e.g. to apply userinfo updates or reconcile related data). If
+        authenticate() returns no user or a different one, this acts on that
+        result itself, since RemoteUserMiddleware would authenticate again.
         """
 
         log.debug("ApisixUserMiddleware.process_request: started")
