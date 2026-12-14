@@ -396,7 +396,7 @@ def test_middleware_same_user_non_string_lookup_field(mocker, settings):
 def test_middleware_same_user_without_login_session():
     """
     A user that other middleware attached, with no backend recorded in the
-    session, is compared on the lookup field setting instead of raising.
+    session, is matched by the backend instead of raising.
     """
     test_user = SsoUserFactory.create()
     _, user_info = generate_fake_apisix_payload(user=test_user)
@@ -408,6 +408,25 @@ def test_middleware_same_user_without_login_session():
     middleware.process_request(request)
 
     assert request.user.pk == test_user.pk
+
+
+@pytest.mark.usefixtures("apisix_backend")
+def test_middleware_switches_user_without_login_session():
+    """
+    A header for someone other than a user that other middleware attached,
+    with no backend recorded in the session, switches to the header user.
+    """
+    attached_user = SsoUserFactory.create()
+    header_user = SsoUserFactory.create()
+    payload, _ = generate_fake_apisix_payload(user=header_user)
+    request = generate_apisix_request("request", payload)
+    request.user = attached_user
+    assert auth.BACKEND_SESSION_KEY not in request.session
+
+    middleware = ApisixUserMiddleware(lambda req: HttpResponse())  # noqa: ARG005
+    middleware.process_request(request)
+
+    assert request.user.pk == header_user.pk
 
 
 @pytest.mark.usefixtures("apisix_backend")
@@ -437,8 +456,8 @@ class ScimLookupBackend(ApisixRemoteUserBackend):
 
 def test_middleware_same_user_uses_session_backend(mocker, apisix_backend):
     """
-    The same-user check uses the session backend's lookup_field and
-    clean_username, not MITOL_APIGATEWAY_USER_LOOKUP_FIELD and the raw value.
+    The same-user check uses the backend's lookup_field and clean_username,
+    not MITOL_APIGATEWAY_USER_LOOKUP_FIELD and the raw value.
     """
     backend_path = f"{ScimLookupBackend.__module__}.ScimLookupBackend"
     apisix_backend.AUTHENTICATION_BACKENDS = [backend_path]
