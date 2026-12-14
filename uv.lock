@@ -2704,8 +2704,12 @@ dependencies = [
     { name = "django-scim2" },
     { name = "django-stubs" },
     { name = "mitol-django-common" },
+    { name = "more-itertools" },
+    { name = "oauthlib" },
     { name = "pyparsing" },
     { name = "requests" },
+    { name = "requests-oauthlib" },
+    { name = "scim2-filter-parser" },
     { name = "strenum" },
 ]
 
@@ -2722,8 +2726,12 @@ requires-dist = [
     { name = "django-stubs", specifier = ">=1.13.1" },
     { name = "mitol-django-common", editable = "src/common" },
     { name = "mitol-django-common", extras = ["celery"], marker = "extra == 'celery'", editable = "src/common" },
+    { name = "more-itertools", specifier = ">=10.0" },
+    { name = "oauthlib", specifier = ">=3.2" },
     { name = "pyparsing", specifier = ">=3.2" },
     { name = "requests", specifier = ">=2.32.0" },
+    { name = "requests-oauthlib", specifier = ">=2.0" },
+    { name = "scim2-filter-parser", specifier = ">=0.7" },
     { name = "strenum", specifier = ">=0.4.15" },
     { name = "strenum", marker = "python_full_version < '3.11'", specifier = ">=0.4.15" },
 ]
