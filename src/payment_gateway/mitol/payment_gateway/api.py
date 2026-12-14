@@ -577,9 +577,19 @@ class CyberSourcePaymentGateway(
                 request, "query_params", getattr(request, "GET", {})
             )
 
-        # Fail loudly on a misconfigured key (unset, or not UTF-8 encodable) before
-        # the try below turns encoding errors from the payload into a failed check
-        settings.MITOL_PAYMENT_GATEWAY_CYBERSOURCE_SECURITY_KEY.encode("utf-8")
+        # Fail loudly on a misconfigured key: unset or unencodable would reject
+        # every response, and blank would let anyone sign one
+        key = settings.MITOL_PAYMENT_GATEWAY_CYBERSOURCE_SECURITY_KEY
+        try:
+            key_bytes = key.encode("utf-8") if isinstance(key, str) else b""
+        except UnicodeEncodeError:
+            key_bytes = b""
+        if not key_bytes:
+            msg = (
+                "MITOL_PAYMENT_GATEWAY_CYBERSOURCE_SECURITY_KEY must be a non-empty "
+                "string that can be UTF-8 encoded"
+            )
+            raise ImproperlyConfigured(msg)
 
         # Malformed responses log why (never a value or signature) so operators
         # can tell a dropped field from a forgery. A plain signature mismatch is
@@ -594,16 +604,6 @@ class CyberSourcePaymentGateway(
         if not isinstance(passed_payload.get("signed_field_names"), str):
             log.warning(failed, "signed_field_names is missing or not a string")
             return False
-        try:
-            signature = self._generate_cybersource_sa_signature(passed_payload)
-        except KeyError as exc:
-            # The field name comes from the caller, so %r escapes it
-            log.warning(failed, f"signed field {exc.args[0]!r:.100} is missing")
-            return False
-        except UnicodeEncodeError:
-            # e.g. a lone surrogate from a JSON "\ud800" escape
-            log.warning(failed, "a signed field value can't be UTF-8 encoded")
-            return False
 
         passed_signature = passed_payload.get("signature")
         # A valid signature is Base64, so ASCII. compare_digest raises TypeError on
@@ -612,6 +612,18 @@ class CyberSourcePaymentGateway(
         if not isinstance(passed_signature, str) or not passed_signature.isascii():
             log.warning(failed, "signature is missing, not a string, or not ASCII")
             return False
+
+        try:
+            signature = self._generate_cybersource_sa_signature(passed_payload)
+        except KeyError as exc:
+            # The field name comes from the caller, so repr() escapes it
+            log.warning(failed, f"signed field {exc.args[0]!r:.100} is missing")
+            return False
+        except UnicodeEncodeError:
+            # e.g. a lone surrogate from a JSON "\ud800" escape
+            log.warning(failed, "a signed field name or value can't be UTF-8 encoded")
+            return False
+
         return hmac.compare_digest(passed_signature, signature)
 
     def convert_to_order(self, response):
