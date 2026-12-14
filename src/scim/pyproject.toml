@@ -24,6 +24,7 @@ requires-python = ">=3.11"
 
 [project.optional-dependencies]
 celery = [
+  "celery>=5.5.0",
   "mitol-django-common[celery]",
 ]
 

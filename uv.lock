@@ -2715,11 +2715,13 @@ dependencies = [
 
 [package.optional-dependencies]
 celery = [
+    { name = "celery" },
     { name = "mitol-django-common", extra = ["celery"] },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "celery", marker = "extra == 'celery'", specifier = ">=5.5.0" },
     { name = "certifi", specifier = ">=2026.10.19" },
     { name = "django", specifier = ">=5.2" },
     { name = "django-scim2", specifier = ">=0.19.1" },
