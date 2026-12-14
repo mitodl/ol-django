@@ -181,6 +181,30 @@ def test_authenticate_same_user_configures_without_lookup(
     configure_user.assert_called_once_with(request, test_user, created=False)
 
 
+@pytest.mark.django_db
+def test_authenticate_same_user_non_string_lookup_field(
+    settings, django_assert_num_queries
+):
+    """
+    The request user is reused when its lookup field isn't a string (here the
+    integer pk; a UUIDField behaves the same), since the header value is.
+    """
+    settings.MITOL_APIGATEWAY_USERINFO_UPDATE = False
+    settings.MITOL_APIGATEWAY_USER_LOOKUP_FIELD = "id"
+    test_user = SsoUserFactory.create()
+    payload, _ = generate_fake_apisix_payload(user=test_user)
+    request = generate_apisix_request("request", payload)
+    request.user = test_user
+
+    # Only the savepoint from transaction.atomic(), no user lookup.
+    with django_assert_num_queries(2):
+        result = ApisixRemoteUserBackend().authenticate(
+            request, remote_user=str(test_user.pk)
+        )
+
+    assert result is test_user
+
+
 class KeywordCreatedBackend(RemoteUserCustomFieldBackend):
     """Minimal subclass whose configure_user takes created as keyword-only."""
 
