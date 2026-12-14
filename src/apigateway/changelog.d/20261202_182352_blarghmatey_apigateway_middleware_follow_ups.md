@@ -6,5 +6,5 @@
 
 ### Changed
 
-- With no gateway header, the middleware ignores a `REMOTE_USER` that the app server set in `request.META`. Only the gateway's userinfo header can log a user in.
+- With no gateway header, or one with no usable ID, the middleware ignores a `REMOTE_USER` that the app server set in `request.META`. Only the gateway's userinfo header can log a user in.
 - A userinfo header that decodes but has no ID field logs a warning naming the field, so a misconfigured `MITOL_APIGATEWAY_USERINFO_ID_FIELD` shows up in the logs instead of the header being dropped silently.
