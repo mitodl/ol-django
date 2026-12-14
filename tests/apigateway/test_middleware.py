@@ -305,10 +305,12 @@ def test_middleware_same_user_deactivated_logs_out_once(mocker):
 def test_persistent_middleware_keeps_session_on_unusable_header(mocker, header):
     """
     A header with no usable ID is treated like a missing header, which
-    PersistentApisixUserMiddleware doesn't log out on.
+    PersistentApisixUserMiddleware doesn't log out on, and a REMOTE_USER the
+    app server set is dropped rather than compared to the session user.
     """
     test_user = SsoUserFactory.create()
     request = logged_in_request(test_user, header)
+    request.META["REMOTE_USER"] = test_user.global_id
     session_key = request.session.session_key
     logout = mocker.spy(auth, "logout")
 
