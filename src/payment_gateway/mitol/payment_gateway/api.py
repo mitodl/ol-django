@@ -577,8 +577,9 @@ class CyberSourcePaymentGateway(
                 request, "query_params", getattr(request, "GET", {})
             )
 
-        # Fail loudly on a misconfigured key: unset or unencodable would reject
-        # every response, and blank would let anyone sign one
+        # Fail loudly on a misconfigured key: unset would raise an unhandled
+        # AttributeError, unencodable would reject every response, and blank
+        # would let anyone sign one
         key = settings.MITOL_PAYMENT_GATEWAY_CYBERSOURCE_SECURITY_KEY
         try:
             key_bytes = key.encode("utf-8") if isinstance(key, str) else b""

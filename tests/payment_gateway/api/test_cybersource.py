@@ -326,7 +326,10 @@ def test_cybersource_response_validation_rejects_malformed(
         assert reason in caplog.text
     else:
         assert not caplog.records
-    for value in ("ACCEPT", "REJECT", "mitxonline-dev-1", valid["signature"]):
+    # Neither the values nor the expected or the sent signature are logged
+    sent = payload.get("signature")
+    values = ["ACCEPT", "REJECT", "mitxonline-dev-1", valid["signature"]]
+    for value in [*values, *([str(sent)] if sent else [])]:
         assert value not in caplog.text
 
 
