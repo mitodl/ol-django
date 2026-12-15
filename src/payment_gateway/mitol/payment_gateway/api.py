@@ -53,8 +53,10 @@ from mitol.payment_gateway.exceptions import (
 from mitol.payment_gateway.models import StripePaymentMethodType, StripeWebhookSecret
 from mitol.payment_gateway.payment_utils import (
     clean_request_data,
+    from_minor_units,
     quantize_decimal,
     strip_nones,
+    to_minor_units,
 )
 from stripe.checkout import Session as StripeCheckoutSession
 
@@ -123,11 +125,13 @@ class PaymentGateway(abc.ABC):
 
     @staticmethod
     @abc.abstractmethod
-    def get_refund_request(transaction_dict: dict):
+    def get_refund_request(transaction_dict: dict, **kwargs):
         """
         This is the entrypoint to the payment gateway for creating refund request objects.
         Args:
             transaction_dict (Dict): Data dictionary of the payment transaction response of the Gateway
+        Keyword Args:
+            Processor-specific options (e.g. amount); gateways ignore what they don't use.
         Returns:
             Object (Refund): Refund An object of Refund class that can be used for Refund operations
 
@@ -167,12 +171,14 @@ class PaymentGateway(abc.ABC):
         """  # noqa: E501, D401
 
     @abc.abstractmethod
-    def perform_refund(self, refund):
+    def perform_refund(self, refund, **kwargs):
         """
         This is the entrypoint to the payment gateway.
 
         Args:
             refund: (Refund) Data class for refund request (see the data classes above)
+        Keyword Args:
+            Processor-specific options (e.g. refund_reason); see the gateway.
         Returns:
             ProcessorResponse
 
@@ -216,21 +222,28 @@ class PaymentGateway(abc.ABC):
 
     @classmethod
     @find_gateway_class
-    def create_refund_request(cls, payment_type, transaction_dict: dict):
+    def create_refund_request(cls, payment_type, transaction_dict: dict, **kwargs):
         """
         Iterate through the given payment transaction dictionary and returns a refund object to perform operations on.
+
+        Each payment gateway may specify its own additional kwargs - since those
+        are specific to the underlying processor, refer to the gateway's
+        get_refund_request for valid kwargs.
+
         Args:
             payment_type (String): gateway class to use
             transaction_dict (Dict): Dictionary of the data acquired through a successful Gateway payment
+        Keyword Args:
+            see get_refund_request
         Returns:
             see get_refund_request
         """  # noqa: E501
 
-        return payment_type.get_refund_request(transaction_dict)
+        return payment_type.get_refund_request(transaction_dict, **kwargs)
 
     @classmethod
     @find_gateway_class
-    def start_refund(cls, payment_type, refund: Refund):
+    def start_refund(cls, payment_type, refund: Refund, **kwargs):
         """
         Starts the payment refund process for the given type. See prepare_checkout for
         more detail about these arguments (other than payment_type).
@@ -238,11 +251,13 @@ class PaymentGateway(abc.ABC):
         Args:
             payment_type    String; gateway class to use
             refund          Object: Refund
+        Keyword Args:
+            see perform_refund
         Returns:
             see perform_refund
         """  # noqa: D401
 
-        return payment_type.perform_refund(refund)
+        return payment_type.perform_refund(refund, **kwargs)
 
     @classmethod
     @find_gateway_class
@@ -443,7 +458,7 @@ class CyberSourcePaymentGateway(
         return configuration_dictionary  # noqa: RET504
 
     @staticmethod
-    def get_refund_request(transaction_dict: dict):
+    def get_refund_request(transaction_dict: dict, **kwargs):  # noqa: ARG004
         """
         Create a refund request object to from the required attributes in the payment dictionary
         Args:
@@ -468,7 +483,7 @@ class CyberSourcePaymentGateway(
         except KeyError as error:
             raise InvalidTransactionException() from error  # noqa: RSE102
 
-    def perform_refund(self, refund):
+    def perform_refund(self, refund, **kwargs):  # noqa: ARG002
         """
         Based on the provided refund detail data object, this method calls the cyber source refund API call after
         performing the appropriate operation on the data.
@@ -1203,7 +1218,12 @@ class StripePaymentGateway(
         }
 
     @staticmethod
-    def get_refund_request(transaction_dict: dict, *, amount: Decimal | None = None):
+    def get_refund_request(
+        transaction_dict: dict,
+        *,
+        amount: Decimal | None = None,
+        **kwargs,  # noqa: ARG004
+    ):
         """
         Set up a Refund object for processing through Stripe.
 
@@ -1240,17 +1260,25 @@ class StripePaymentGateway(
             raise InvalidStripeCheckoutSessionError(msg)
 
         payment_intent = checkout_session.get("payment_intent")
+        currency = checkout_session.get("currency", "")
         refund_obj = Refund(
             transaction_id="",
-            refund_amount=(Decimal(checkout_session.get("amount_total", 0)) / 100),
-            refund_currency=checkout_session.get("currency", ""),
+            refund_amount=from_minor_units(
+                checkout_session.get("amount_total", 0), currency
+            ),
+            refund_currency=currency,
         )
 
         if amount:
             refund_obj.refund_amount = amount
 
         if not payment_intent:
-            raise InvalidStripeCheckoutSessionError
+            msg = (
+                "The checkout session has no payment_intent, so there is no "
+                "payment to refund through Stripe (some payment method types "
+                "don't create one)."
+            )
+            raise InvalidStripeCheckoutSessionError(msg)
 
         # The PaymentIntent that gets sent back may either be a string identifier
         # or the full PaymentIntent object depending on whether or not expansion
@@ -1329,6 +1357,8 @@ class StripePaymentGateway(
         refund: Refund,
         *,
         refund_reason: str = constants.STRIPE_REFUND_REASON_CUSTOMER_REQUEST,
+        idempotency_key: str | None = None,
+        **kwargs,  # noqa: ARG002
     ):
         """
         Submit the refund request through Stripe.
@@ -1338,37 +1368,85 @@ class StripePaymentGateway(
         The Stripe refund API doesn't allow for specifying the refund currency.
         It will use whatever currency is specified in the related PaymentIntent
         object. If you need to do a partial refund, ensure the amount specified
-        is in *that* currency. (This is potentially *not* USD!)
+        is in *that* currency. (This is potentially *not* USD!) Amounts are
+        converted to the currency's smallest unit, so zero-decimal (JPY) and
+        three-decimal (KWD) currencies work.
 
         Be careful setting refund_reason - "requested_by_customer" is the default
         and should apply in almost all cases. Setting the reason to "fraudulent"
         will block the card and may trigger some other fraud prevention-related
         actions within Stripe.
 
-        An exception will be raised by the Stripe client if an API error occurs;
-        if there's simply a problem with the refund, this will not raise (unlike
-        the CyberSource implementation). Refund errors may require some additional
-        manual work so returning the payload makes more sense. Do not assume that
-        a response means the refund request was successful.
+        The request is sent with an idempotency key so that retrying the same
+        refund doesn't refund it twice. By default the key is derived from the
+        PaymentIntent, amount, and reason; pass idempotency_key to override it.
+        (Stripe only keeps keys for 24 hours, and an already fully-refunded
+        PaymentIntent is rejected by Stripe regardless.)
+
+        An exception will be raised by the Stripe client if an API error occurs
+        (stripe.StripeError). If the refund is created but is not successful,
+        this will not raise; check the state of the returned response.
+
+        Returns a ProcessorResponse. The state is ACCEPT for a succeeded refund,
+        PENDING for a refund Stripe hasn't finished (pending/requires_action),
+        CANCEL for a canceled refund, and ERROR for a failed one. response_code
+        is the Stripe refund status, transaction_id is the Stripe refund ID, and
+        response_data is the full Stripe refund as a dict (the same shape as the
+        refund webhook's data.object).
 
         Args:
         - refund (Refund): the Refund request, generated by get_refund_request
         Keyword Args:
         - refund_reason (str): the reason for the refund
           (default to requested_by_customer)
+        - idempotency_key (str|None): override the generated idempotency key
         """
 
         if refund_reason not in constants.STRIPE_REFUND_REASONS:
             msg = f"Invalid refund reason {refund_reason}"
             raise ValueError(msg)
 
+        amount = to_minor_units(refund.refund_amount, refund.refund_currency)
+
         stripe_refund = stripe.params.RefundCreateParams(
             payment_intent=refund.transaction_id,
-            amount=int(Decimal(refund.refund_amount * 100).quantize(Decimal("1"))),
+            amount=amount,
             reason=refund_reason,
         )
 
-        return self.stripe_client.v1.refunds.create(stripe_refund)
+        if not idempotency_key:
+            idempotency_key = f"refund-{refund.transaction_id}-{amount}-{refund_reason}"
+
+        stripe_response = self.stripe_client.v1.refunds.create(
+            stripe_refund, options={"idempotency_key": idempotency_key}
+        )
+
+        return self._decode_refund_response(stripe_response)
+
+    @staticmethod
+    def _decode_refund_response(stripe_refund) -> ProcessorResponse:
+        """Convert a stripe.Refund into a ProcessorResponse."""
+
+        status = stripe_refund.status
+        state = {
+            "succeeded": ProcessorResponse.STATE_ACCEPTED,
+            "pending": ProcessorResponse.STATE_PENDING,
+            "requires_action": ProcessorResponse.STATE_PENDING,
+            "canceled": ProcessorResponse.STATE_CANCELLED,
+        }.get(status, ProcessorResponse.STATE_ERROR)
+
+        message = f"Stripe refund {stripe_refund.id} status: {status}"
+        failure_reason = getattr(stripe_refund, "failure_reason", None)
+        if failure_reason:
+            message = f"{message} ({failure_reason})"
+
+        return ProcessorResponse(
+            state=state,
+            message=message,
+            response_code=status or "",
+            transaction_id=stripe_refund.id,
+            response_data=stripe_refund.to_dict(for_json=True),
+        )
 
     def filter_event(
         self,

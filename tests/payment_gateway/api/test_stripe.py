@@ -828,3 +828,105 @@ def test_get_preview_api_version_private_module_missing(
     mocker.patch("stripe.api_version", "2026-01-28.clover")
 
     assert stripe_gateway._get_preview_api_version() == "2026-01-28.preview"  # noqa: SLF001
+
+
+def _make_refund_request(currency="usd", amount_total=1000):
+    return api.PaymentGateway.create_refund_request(
+        constants.MITOL_PAYMENT_GATEWAY_STRIPE,
+        {
+            "object": "checkout.session",
+            "amount_total": amount_total,
+            "currency": currency,
+            "payment_intent": "pi_123",
+        },
+    )
+
+
+def test_stripe_refund_reason_constant():
+    """The fraud refund reason must match Stripe's spelling."""
+
+    assert constants.STRIPE_REFUND_REASON_FRAUD == "fraudulent"
+
+
+def test_get_refund_request_no_payment_intent_message():
+    """A missing payment_intent should come with a useful message."""
+
+    with pytest.raises(InvalidStripeCheckoutSessionError, match="payment_intent"):
+        api.PaymentGateway.create_refund_request(
+            constants.MITOL_PAYMENT_GATEWAY_STRIPE,
+            {"object": "checkout.session", "amount_total": 1000, "currency": "usd"},
+        )
+
+
+def test_get_refund_request_partial_amount():
+    """Processor-specific options pass through create_refund_request."""
+
+    request = api.PaymentGateway.create_refund_request(
+        constants.MITOL_PAYMENT_GATEWAY_STRIPE,
+        {
+            "object": "checkout.session",
+            "amount_total": 1000,
+            "currency": "usd",
+            "payment_intent": "pi_123",
+        },
+        amount=Decimal("2.50"),
+    )
+
+    assert request.refund_amount == Decimal("2.50")
+
+
+@pytest.mark.parametrize(
+    ("currency", "amount_total", "expected"),
+    [("usd", 1050, 1050), ("jpy", 1050, 1050), ("kwd", 10500, 10500)],
+)
+def test_perform_refund_currency_units(
+    mocker, stripe_gateway, currency, amount_total, expected
+):
+    """Refund amounts are converted using the currency's decimal places."""
+
+    create = mocker.patch("stripe._refund_service.RefundService.create")
+    create.return_value = stripe.Refund.construct_from(
+        {"id": "re_1", "object": "refund", "status": "succeeded"}, "key"
+    )
+
+    request = _make_refund_request(currency, amount_total)
+    stripe_gateway.perform_refund(request)
+
+    params = create.call_args.args[0]
+    assert params["amount"] == expected
+
+
+@pytest.mark.parametrize(
+    ("status", "state"),
+    [
+        ("succeeded", "ACCEPT"),
+        ("pending", "PENDING"),
+        ("requires_action", "PENDING"),
+        ("failed", "ERROR"),
+        ("canceled", "CANCEL"),
+    ],
+)
+def test_perform_refund_response(mocker, stripe_gateway, status, state):
+    """perform_refund returns a ProcessorResponse and uses an idempotency key."""
+
+    create = mocker.patch("stripe._refund_service.RefundService.create")
+    create.return_value = stripe.Refund.construct_from(
+        {"id": "re_1", "object": "refund", "status": status}, "key"
+    )
+
+    request = _make_refund_request()
+    response = stripe_gateway.perform_refund(request)
+
+    assert response.state == state
+    assert response.transaction_id == "re_1"
+    assert response.response_code == status
+    assert response.response_data["id"] == "re_1"
+
+    first_key = create.call_args.kwargs["options"]["idempotency_key"]
+    assert first_key
+
+    stripe_gateway.perform_refund(request)
+    assert create.call_args.kwargs["options"]["idempotency_key"] == first_key
+
+    stripe_gateway.perform_refund(request, idempotency_key="custom")
+    assert create.call_args.kwargs["options"]["idempotency_key"] == "custom"
