@@ -1269,7 +1269,10 @@ class StripePaymentGateway(
             refund_currency=currency,
         )
 
-        if amount:
+        if amount is not None:
+            if amount <= 0:
+                msg = "Refund amount must be positive."
+                raise ValueError(msg)
             refund_obj.refund_amount = amount
 
         if not payment_intent:
@@ -1381,7 +1384,11 @@ class StripePaymentGateway(
         refund doesn't refund it twice. By default the key is derived from the
         PaymentIntent, amount, and reason; pass idempotency_key to override it.
         (Stripe only keeps keys for 24 hours, and an already fully-refunded
-        PaymentIntent is rejected by Stripe regardless.)
+        PaymentIntent is rejected by Stripe regardless.) Note that two separate
+        partial refunds of the same amount and reason on one PaymentIntent get
+        the same default key, so Stripe would return the first refund for the
+        second; for that case, pass a unique idempotency_key per refund
+        operation (and reuse it only when retrying that operation).
 
         An exception will be raised by the Stripe client if an API error occurs
         (stripe.StripeError). If the refund is created but is not successful,

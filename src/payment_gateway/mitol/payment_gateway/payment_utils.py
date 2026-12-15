@@ -44,7 +44,6 @@ ZERO_DECIMAL_CURRENCIES = frozenset(
         "mga",
         "pyg",
         "rwf",
-        "ugx",
         "vnd",
         "vuv",
         "xaf",
@@ -69,9 +68,11 @@ def currency_exponent(currency: str | None) -> int:
 def to_minor_units(amount, currency: str | None) -> int:
     """Convert a major-unit amount (e.g. dollars) to the currency's smallest unit."""
     exponent = currency_exponent(currency)
-    return int(
-        (Decimal(str(amount)) * (Decimal(10) ** exponent)).quantize(Decimal("1"))
-    )
+    minor = Decimal(str(amount)) * (Decimal(10) ** exponent)
+    if minor != minor.to_integral_value():
+        msg = f"Amount {amount} has more precision than {currency} supports."
+        raise ValueError(msg)
+    return int(minor)
 
 
 def from_minor_units(amount, currency: str | None) -> Decimal:

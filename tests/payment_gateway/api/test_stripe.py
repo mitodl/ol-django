@@ -876,11 +876,16 @@ def test_get_refund_request_partial_amount():
 
 
 @pytest.mark.parametrize(
-    ("currency", "amount_total", "expected"),
-    [("usd", 1050, 1050), ("jpy", 1050, 1050), ("kwd", 10500, 10500)],
+    ("currency", "amount_total", "major", "expected"),
+    [
+        ("usd", 1050, Decimal("10.50"), 1050),
+        ("jpy", 1050, Decimal("1050"), 1050),
+        ("kwd", 10500, Decimal("10.500"), 10500),
+        ("ugx", 1050, Decimal("10.50"), 1050),
+    ],
 )
 def test_perform_refund_currency_units(
-    mocker, stripe_gateway, currency, amount_total, expected
+    mocker, stripe_gateway, currency, amount_total, major, expected
 ):
     """Refund amounts are converted using the currency's decimal places."""
 
@@ -890,10 +895,40 @@ def test_perform_refund_currency_units(
     )
 
     request = _make_refund_request(currency, amount_total)
+    assert request.refund_amount == major
     stripe_gateway.perform_refund(request)
 
     params = create.call_args.args[0]
     assert params["amount"] == expected
+
+
+@pytest.mark.parametrize("amount", [Decimal("0"), Decimal("-1")])
+def test_get_refund_request_rejects_non_positive_amount(amount):
+    """An explicit zero or negative amount is rejected, not treated as a full refund."""
+
+    with pytest.raises(ValueError, match="positive"):
+        api.PaymentGateway.create_refund_request(
+            constants.MITOL_PAYMENT_GATEWAY_STRIPE,
+            {
+                "object": "checkout.session",
+                "amount_total": 1000,
+                "currency": "usd",
+                "payment_intent": "pi_123",
+            },
+            amount=amount,
+        )
+
+
+def test_perform_refund_rejects_over_precise_amount(mocker, stripe_gateway):
+    """Amounts finer than the currency allows raise rather than round."""
+
+    create = mocker.patch("stripe._refund_service.RefundService.create")
+    request = _make_refund_request()
+    request.refund_amount = Decimal("10.555")
+
+    with pytest.raises(ValueError, match="precision"):
+        stripe_gateway.perform_refund(request)
+    create.assert_not_called()
 
 
 @pytest.mark.parametrize(
