@@ -1270,10 +1270,13 @@ class StripePaymentGateway(
         )
 
         if amount is not None:
-            if amount <= 0:
-                msg = "Refund amount must be positive."
-                raise ValueError(msg)
             refund_obj.refund_amount = amount
+
+        # Check the final amount, so that a zero-total session (e.g. a fully
+        # discounted order) can't produce a refund request either.
+        if refund_obj.refund_amount <= 0:
+            msg = "Refund amount must be positive."
+            raise ValueError(msg)
 
         if not payment_intent:
             msg = (

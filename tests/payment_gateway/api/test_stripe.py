@@ -920,6 +920,14 @@ def test_get_refund_request_rejects_non_positive_amount(amount):
         )
 
 
+@pytest.mark.parametrize("amount_total", [0, -100])
+def test_get_refund_request_rejects_non_positive_total(amount_total):
+    """A session with a zero or negative total can't be turned into a refund."""
+
+    with pytest.raises(ValueError, match="positive"):
+        _make_refund_request("usd", amount_total)
+
+
 def test_perform_refund_rejects_over_precise_amount(mocker, stripe_gateway):
     """Amounts finer than the currency allows raise rather than round."""
 
