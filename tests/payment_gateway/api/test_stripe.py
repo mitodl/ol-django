@@ -876,16 +876,16 @@ def test_get_refund_request_partial_amount():
 
 
 @pytest.mark.parametrize(
-    ("currency", "amount_total", "major", "expected"),
+    ("currency", "amount_total", "major"),
     [
-        ("usd", 1050, Decimal("10.50"), 1050),
-        ("jpy", 1050, Decimal("1050"), 1050),
-        ("kwd", 10500, Decimal("10.500"), 10500),
-        ("ugx", 1050, Decimal("10.50"), 1050),
+        ("usd", 1050, Decimal("10.50")),
+        ("jpy", 1050, Decimal("1050")),
+        ("kwd", 10500, Decimal("10.500")),
+        ("ugx", 1050, Decimal("10.50")),
     ],
 )
 def test_perform_refund_currency_units(
-    mocker, stripe_gateway, currency, amount_total, major, expected
+    mocker, stripe_gateway, currency, amount_total, major
 ):
     """Refund amounts are converted using the currency's decimal places."""
 
@@ -899,7 +899,8 @@ def test_perform_refund_currency_units(
     stripe_gateway.perform_refund(request)
 
     params = create.call_args.args[0]
-    assert params["amount"] == expected
+    # The amount sent to Stripe is the same minor-unit amount the session had.
+    assert params["amount"] == amount_total
 
 
 @pytest.mark.parametrize("amount", [Decimal("0"), Decimal("-1")])
