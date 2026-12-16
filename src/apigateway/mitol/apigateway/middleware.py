@@ -5,7 +5,7 @@ Middleware for channels is in middleware_channels.py.
 
 import logging
 
-from asgiref.sync import iscoroutinefunction, sync_to_async
+from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib import auth
 from django.contrib.auth.middleware import (
@@ -21,37 +21,11 @@ class ApisixUserMiddleware(RemoteUserMiddleware):
     """Checks for and processes APISIX-specific headers."""
 
     def __call__(self, request):
-        """Run auth processing and set post-logout redirect cookie on response."""
+        """Run auth processing, unless the middleware is disabled."""
         if settings.MITOL_APIGATEWAY_DISABLE_MIDDLEWARE:
             return self.get_response(request)
 
-        if iscoroutinefunction(self.get_response):
-            return self._acall(request)
-
-        response = super().__call__(request)
-        return self._set_next_cookie(request, response)
-
-    async def _acall(self, request):
-        """Async version of __call__()."""
-        response = await super().__acall__(request)
-        return self._set_next_cookie(request, response)
-
-    def _set_next_cookie(self, request, response):
-        """Copy the next query parameter into a short-lived cookie."""
-        next_param = request.GET.get("next") if request.GET else None
-        if next_param:
-            log.debug(
-                "ApisixUserMiddleware.__call__: Setting next cookie to %s",
-                next_param,
-            )
-            response.set_cookie("next", next_param, max_age=30, secure=False)
-
-        log.debug(
-            "ApisixUserMiddleware.__call__: Next cookie is %s",
-            response.cookies.get("next"),
-        )
-
-        return response
+        return super().__call__(request)
 
     def process_request(self, request):
         """

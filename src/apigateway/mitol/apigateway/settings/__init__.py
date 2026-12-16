@@ -65,16 +65,30 @@ MITOL_APIGATEWAY_USERINFO_UPDATE = get_bool(
 # This is the name of the field used to lookup the user
 MITOL_APIGATEWAY_USER_LOOKUP_FIELD = "global_id"
 
-# URL configuation
+# URL configuration
 
-# Set to the URL that APISIX uses for logout.
-MITOL_APIGATEWAY_LOGOUT_URL = "/logout"
+# The gateway's logout path (the openid-connect plugin's logout_path). The
+# logout view redirects here when the request has a gateway session. Don't set
+# it to the path the logout view itself is mounted at: on a route where the
+# gateway doesn't intercept that path, the view would redirect to itself.
+MITOL_APIGATEWAY_LOGOUT_URL = "/logout/oidc"
 
-# Set to the default URL the user should be sent to when logging out.
-# If there's no redirect URL specified otherwise, the user gets sent here.
+# Where the logout view sends the user when no usable next was given.
 MITOL_APIGATEWAY_DEFAULT_POST_LOGOUT_DEST = "/app"
 
-# Set to the list of hosts the app is allowed to redirect to.
+# Where the login view sends the user when no usable next was given.
+MITOL_APIGATEWAY_DEFAULT_POST_LOGIN_DEST = "/app"
+
+# Onboarding URL the login view sends a first login to. Empty disables it.
+MITOL_APIGATEWAY_NEW_USER_LOGIN_URL = ""
+
+# Hosts, besides the request's own, that next may point at. Relative URLs are
+# always allowed.
 MITOL_APIGATEWAY_ALLOWED_REDIRECT_HOSTS = [
     "localhost",
 ]
+
+# Signed cookie that carries next across the gateway and Keycloak logout hop,
+# since the gateway's post_logout_redirect_uri is static.
+MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_NAME = "mitol_apigateway_logout_next"
+MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_MAX_AGE = 60

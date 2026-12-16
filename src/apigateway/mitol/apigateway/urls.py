@@ -1,12 +1,9 @@
-"""URL routes for the apigateway app. Mostly for testing."""
+"""URL routes for the apigateway app's login and logout views."""
 
 from django.urls import path
-from mitol.apigateway.views import ApiGatewayLogoutView
+from mitol.apigateway.views import ApiGatewayLoginView, ApiGatewayLogoutView
 
 urlpatterns = [
-    path(
-        "applogout/",
-        ApiGatewayLogoutView.as_view(),
-        name="logout",
-    ),
+    path("applogin/", ApiGatewayLoginView.as_view(), name="apigateway-login"),
+    path("applogout/", ApiGatewayLogoutView.as_view(), name="apigateway-logout"),
 ]
