@@ -110,15 +110,6 @@ def _patch_operation(user, data, fields_to_patch, bulk_id_gen):
     """Operation for a bulk PUT"""
 
     def _expected_patch_value(field):
-        if (
-            field == "username"
-            and "username" not in fields_to_patch
-            and "email" in fields_to_patch
-            and user.username.lower() == user.email.lower()
-            and data.email.lower() != user.email.lower()
-        ):
-            # a username that was the email moves to the patched email
-            return data.email.lower()
         field_getter = operator.attrgetter(field)
         return field_getter(data if field in fields_to_patch else user)
 
@@ -193,6 +184,12 @@ def bulk_test_data():
         sorted(remaining_users, key=lambda user: user.id), 100
     )
     remaining_users = remaining_users - set(users_to_patch)
+    # The factory's usernames are the email, which an email-only PATCH would
+    # move (test_bulk_patch_email_change_moves_username covers that). Keep
+    # these usernames off the email so they only change when patched.
+    for user in users_to_patch:
+        user.username = user.scim_username = f"handle-{user.id}"
+    User.objects.bulk_update(users_to_patch, ["username", "scim_username"])
 
     users_to_delete = random.sample(
         sorted(remaining_users, key=lambda user: user.id), 100
@@ -1806,6 +1803,8 @@ def _emails(value):
     [
         {"emails": _emails("New.Address@example.com")},
         {"emails": _emails("New.Address@example.com"), "userName": None},
+        {"emails": _emails("New.Address@example.com"), "userName": ""},
+        {"emails": _emails("New.Address@example.com"), "userName": "  "},
     ],
 )
 def test_scim_user_patch_email_change_moves_username(scim_client, value):
@@ -1901,21 +1900,23 @@ def test_scim_user_patch_email_change_keeps_a_username_that_was_not_the_email(
     assert user.username == "handle"
 
 
-def test_scim_user_patch_email_change_keeps_username_on_collision(scim_client):
+def test_scim_user_patch_email_change_keeps_username_on_collision(scim_client, caplog):
     """The email still updates when another user holds it as a username"""
     UserFactory.create(email="other@example.com", username="New@example.com")
     user = UserFactory.create(email="old@example.com", username="old@example.com")
 
-    resp = _patch_replace(scim_client, user, {"emails": _emails("new@example.com")})
+    with caplog.at_level(logging.WARNING, logger="mitol.scim.adapters"):
+        resp = _patch_replace(scim_client, user, {"emails": _emails("new@example.com")})
 
     assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
     user.refresh_from_db()
     assert user.email == "new@example.com"
     assert user.username == "old@example.com"
+    assert "another user already has it as a username" in caplog.text
 
 
 def test_scim_user_patch_email_change_keeps_username_when_email_is_too_long(
-    scim_client,
+    scim_client, caplog
 ):
     """The email still updates when it won't fit the username column"""
     long_email = f"{'a' * 60}@{'b' * 60}.{'c' * 60}.com"
@@ -1923,9 +1924,48 @@ def test_scim_user_patch_email_change_keeps_username_when_email_is_too_long(
     assert len(long_email) > username_max_length
     user = UserFactory.create(email="old@example.com", username="old@example.com")
 
-    resp = _patch_replace(scim_client, user, {"emails": _emails(long_email)})
+    with caplog.at_level(logging.WARNING, logger="mitol.scim.adapters"):
+        resp = _patch_replace(scim_client, user, {"emails": _emails(long_email)})
 
     assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
     user.refresh_from_db()
     assert user.email == long_email
     assert user.username == "old@example.com"
+    assert "it is longer than username allows" in caplog.text
+
+
+def test_bulk_patch_email_change_moves_username(scim_client):
+    """A /Bulk PATCH of only the email moves a username that was the email"""
+    user = UserFactory.create(email="old@example.com", username="old@example.com")
+
+    resp = scim_client.post(
+        reverse("ol-scim:bulk"),
+        content_type="application/scim+json",
+        data=json.dumps(
+            {
+                "schemas": [constants.SchemaURI.BULK_REQUEST],
+                "Operations": [
+                    {
+                        "method": "patch",
+                        "bulkId": "1",
+                        "path": f"/Users/{user.scim_id}",
+                        "data": {
+                            "schemas": [constants.SchemaURI.PATCH_OP],
+                            "Operations": [
+                                {
+                                    "op": "replace",
+                                    "value": {"emails": _emails("New@example.com")},
+                                }
+                            ],
+                        },
+                    }
+                ],
+            }
+        ),
+    )
+
+    assert resp.status_code == HTTPStatus.OK
+    assert resp.json()["Operations"][0]["status"] == "200"
+    user.refresh_from_db()
+    assert user.email == "New@example.com"
+    assert user.username == "new@example.com"

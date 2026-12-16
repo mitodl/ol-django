@@ -466,12 +466,11 @@ class UserAdapter(SCIMUser):
 
         django_scim hands ``handle_replace`` one attribute at a time, so only
         here is the whole request in view: whether it changed the email, and
-        whether it also sent a ``userName``.
+        whether it also set a non-blank ``userName``.
 
         :param operations: the PATCH request's ``Operations`` list
         """
         email_before = self.obj.email
-        username_before = self.obj.username
 
         super().handle_operations(operations)
 
@@ -485,14 +484,10 @@ class UserAdapter(SCIMUser):
                 operation.get("path"), operation.get("value")
             )
         )
-        if not username_sent and self._follow_email_with_username(
-            email_before, username_before
-        ):
+        if not username_sent and self._follow_email_with_username(email_before):
             self.save()
 
-    def _follow_email_with_username(
-        self, email_before: str, username_before: str
-    ) -> bool:
+    def _follow_email_with_username(self, email_before: str) -> bool:
         """
         Move a username that was the user's email to the email a PATCH set.
 
@@ -500,11 +495,12 @@ class UserAdapter(SCIMUser):
         the email, but scim-for-keycloak's PATCH for an email change carries
         no userName, or a null one, which is ignored. Without this the user
         keeps the old email as username, and the plugin's ``userName eq``
-        lookup for that user stops matching. A username that wasn't the old
-        email is left alone, as is one another user already holds.
+        lookup for that user stops matching. The username stays put when it
+        wasn't the old email, when the email changed only in case, when the
+        new email won't fit the username columns, and when another user
+        already holds it.
 
         :param email_before: the email before the PATCH request
-        :param username_before: the username before the PATCH request
         :returns: True if the username was changed (not yet saved)
         :rtype: bool
         """
@@ -513,13 +509,12 @@ class UserAdapter(SCIMUser):
         if (
             not new_username
             or new_username == old_email
-            or self.obj.username != username_before
-            or username_before.lower() != old_email
+            or self.obj.username.lower() != old_email
         ):
             return False
 
-        # an email can be longer than the username column (254 vs. Django's
-        # default 150), and saving it would fail the whole PATCH
+        # an email can be longer than a username column allows, and saving it
+        # would fail the whole PATCH
         for attname in ("username", "scim_username"):
             max_length = self.obj._meta.get_field(attname).max_length  # noqa: SLF001
             if max_length is not None and len(new_username) > max_length:
