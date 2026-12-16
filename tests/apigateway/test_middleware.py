@@ -320,7 +320,12 @@ def test_middleware_refused_user_is_not_logged_in_by_token(settings, has_session
         if has_session
         else generate_apisix_request("request", payload)
     )
-    request.META["HTTP_AUTHORIZATION"] = f"Bearer {token.token}"
+    request.META |= {
+        "HTTP_AUTHORIZATION": f"Bearer {token.token}",
+        # OAuth2Backend builds the absolute URI
+        "SERVER_NAME": "testserver",
+        "SERVER_PORT": "80",
+    }
     User.objects.filter(pk=refused.pk).update(is_active=False)
     if has_session:
         request.user.refresh_from_db()
