@@ -1,4 +1,4 @@
 """mitol.scim"""
 
-__version__ = "2026.12.2"
+__version__ = "2026.12.8"
 __distributionname__ = "mitol-django-scim"

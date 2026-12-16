@@ -103,7 +103,7 @@ These settings are likely to need adjustment for your environment:
 
 - `MITOL_APIGATEWAY_USER_LOOKUP_FIELD` - the user model field matched against the userinfo field named by `MITOL_APIGATEWAY_USERINFO_ID_FIELD`. Defaults to `global_id`.
 - `MITOL_APIGATEWAY_USERINFO_CREATE` - controls if the backend will create _new_ users or not. If set to False, users will have to be pre-created within the system before they can be authenticated. Defaults to True.
-- `MITOL_APIGATEWAY_USERINFO_UPDATE` - controls if the backend will update _existing_ users or not. Defaults to False, since the userinfo attached to a request is only refreshed at login and will otherwise clobber newer data written by a backchannel process. Set this to True only if your app has no backchannel (SCIM, etc) keeping users in sync.
+- `MITOL_APIGATEWAY_USERINFO_UPDATE` - controls if the backend will update _existing_ users or not. Defaults to False, since the userinfo attached to a request is only refreshed at login and will otherwise clobber newer data written by a backchannel process. Set this to True only if your app has no backchannel (SCIM, etc) keeping users in sync. A mapped value that violates a constraint (e.g. an email another user still holds after it moved between accounts) keeps its stored value, and an error log names the column and the constraint. The user's other changes still save, and the user authenticates as stored (unless one of those changes deactivated them). If the deactivation is the value that fails, authentication fails and none of the changes save. After a conflict each column saves separately, so the user model's `pre_save` and `post_save` receivers fire once per column (`pre_save` also for each save that fails), and a `post_save` receiver never sees a rejected value. Until the conflict is fixed, the user's stored email or username may be stale, so don't authorize on them.
 
 Both of these can also be set from the environment - they're read via `get_bool`, so `MITOL_APIGATEWAY_USERINFO_CREATE` / `MITOL_APIGATEWAY_USERINFO_UPDATE` in the environment will override the defaults above.
 
@@ -119,7 +119,9 @@ These settings are unlikely to need adjustment:
 >
 > Remote users are matched to users in the app database based on the `ID_FIELD` setting above. If the middleware can't find the user, it can optionally create a new user. You may want to turn this off if the application syncs the user database with the identity provider in some way (e.g. SCIM) or if users have to be vetted through some other means. This does mean that users will either be denied access to the system or will be unrecognized (and thus anonymous) until their accounts are created.
 >
-> When an existing user is matched to the remote user, the backend can update the user's data with what has been attached to the request. This is an easy way to keep your user database up to date. However, if you have a process that manages that for you, you may want to turn this off to prevent potential conflicts. (But be warned: if you do turn this off, you should make sure to configure the back-channel update process or your userdata will fall out of sync quickly.)
+> A new user is inserted with the mapped userinfo values, an unusable password (the identity provider holds the credentials) and `is_active=True`. An unknown identity whose email matches only _inactive_ accounts is refused and logged as `refused_inactive_email_match` rather than given a second, active account; whether to reactivate or relink the old account is an administrator's decision.
+>
+> When an existing user is matched to the remote user, the backend can update the user's data with what has been attached to the request. Only columns whose values changed are written, so `post_save` receivers on the user and the `additional_models` fire only when something changed. A header value for a model field is converted to that field's type before it is compared (a header `123` for a text field holding `"123"` is not a change, and with `USE_TZ` on a naive datetime is read in the default time zone), and a value the field can't convert fails the login. Turn this on only when nothing else writes your users. The userinfo is only refreshed at login, so with a backchannel such as SCIM it overwrites newer changes (e.g. an email change) on every request until the user logs in again. Without a backchannel, it is how existing users pick up changes from the identity provider.
 
 _If you've turned on user creation or update_, you should additionally check the field mappings. The fields present in the user info attached to the request are often not a 1-to-1 map to what's in your `User` model, so the backend uses a setting that contains a map between the userinfo field and the `User` model field. This mapping is in `MITOL_APIGATEWAY_USERINFO_MODEL_MAP`.
 
@@ -128,15 +130,51 @@ The `MITOL_APIGATEWAY_USERINFO_MODEL_MAP` is a dict with two root keys:
 - `user_fields`: Maps data into the user model. Contains a dict.
    - Keys are the userinfo field name and values are the target user model field.
    - Ex: `{ "preferred_username": "username", }` maps the `preferred_username` field from your IdP to the `username` field in the user model.
-- `additional_models`: Maps additional data into related models. These will be `update_or_create`d when the user data is updated. Contains a dict.
+   - A value can also be a `("model_field", override)` tuple. With `override` set to `False` the header value only fills in an unset field, one still holding its default, so a value the user changed in the app is kept. The target can be a settable property, which counts as unset while it returns `None` or an empty or whitespace-only string (a concrete field holding `"   "` is not at its default, so it counts as set). A value the user clears back to unset is filled from the header again on the next update.
+- `additional_models`: Maps additional data into related models. A related row is created if the user has none, and otherwise updated when a mapped value changes. Contains a dict.
    - Keys are the model name (like you'd specify a foreign key without directly importing the model class). E.g.: `users.UserProfile`
    - Values are a list of tuples that represent the field maps. The tuples should contain `("userinfo_field", "model_field", "default value")`.
    - Defaults can be specified mainly for `CharField` (since setting these `null=True` is not recommended).
+   - The default applies only when the related row is created. A key absent from the userinfo leaves an existing row's field alone, as it does for `user_fields`.
    - The target model's reference to the user model should be called `user`.
 
 ## Using
 
 At its core, this is the `RemoteUserMiddleware` that comes with Django, so you can use any of the normal methods to control access to routes or retrieve user information. The authenticated user will be attached to the request as per usual.
+
+### Running app code when a user authenticates
+
+To act on a gateway user (e.g. record an analytics event when an account is created, or reconcile organization membership from a userinfo claim), connect a receiver to `mitol.apigateway.signals.user_synced` rather than subclassing the backend:
+
+```python
+from django.dispatch import receiver
+from mitol.apigateway.signals import user_synced
+
+
+@receiver(user_synced)
+def on_user_synced(sender, request, user, decoded_headers, created, **kwargs):
+    if created:
+        ...  # e.g. record an account-created event
+```
+
+The receiver gets:
+
+- `request`: the HTTP request, the scope dict for a Channels connection, or `None` if `authenticate()` was called without a request
+- `user`: the authenticated user, after any create or update has been applied
+- `decoded_headers`: the decoded userinfo header (`{}` if it didn't decode)
+- `created`: `True` if this request created the user
+
+The signal is sent once the transaction the user was found, created or updated in has committed, so a receiver's network calls don't hold that transaction open and a receiver can't roll the user back. Under the middleware that is right after authentication, before the view runs, since `ATOMIC_REQUESTS` wraps only the view. If you call the backend inside your own transaction, it is sent when that commits, and not at all if it rolls back. A receiver that raises is logged by `send_robust()` and doesn't fail the login.
+
+The middleware authenticates every request that carries the userinfo header, so the signal is sent on every request whose header resolves to a user allowed to authenticate, not only at login, and whether or not `MITOL_APIGATEWAY_USERINFO_UPDATE` is on. Receivers should be cheap when there's nothing to do. It isn't sent for a malformed header, for an unknown user when `MITOL_APIGATEWAY_USERINFO_CREATE` is off, or for a user who isn't allowed to authenticate (e.g. an inactive one).
+
+Some things to keep in mind when writing a receiver:
+
+- On a fresh login it runs before the middleware logs the user in, so `request.user` and `request.session` still belong to the previous (usually anonymous) user. Use the `user` argument.
+- `created` is `True` on one request only, and a receiver that raised then isn't called again with it. Key setup the user can't do without (e.g. a profile row) on what is stored, not on `created`, so a failed first attempt is repaired on a later request.
+- `sender` is always `ApisixRemoteUserBackend`, even when `AUTHENTICATION_BACKENDS` lists a subclass of it, and for Channels connections as well as HTTP requests, so `sender=ApisixRemoteUserBackend` receives every send.
+- For a Channels connection `request` is the scope dict, which has no `META`.
+- A plain `@pytest.mark.django_db` test never commits, so receivers don't run. Use `django_capture_on_commit_callbacks(execute=True)` or `django_db(transaction=True)` in tests that check a receiver's effect.
 
 ### Logging Out and User Sessions
 

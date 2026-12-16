@@ -10,8 +10,10 @@ from mitol.release_tools.apps import App, require_apps
 from mitol.release_tools.changes import Changes
 from mitol.release_tools.decorators import app_option, pass_app, pass_project
 from mitol.release_tools.project import Project
+from scriv.changelog import Fragment
 from scriv.collect import collect
 from scriv.create import create
+from scriv.format import SectionDict
 from scriv.scriv import Scriv
 
 
@@ -54,29 +56,44 @@ def _echo_change(change: Diff):
     echo(indent(" ".join(line), "\t"))
 
 
+def _fragment_sections(scriv: Scriv, fragment: Fragment) -> SectionDict | None:
+    """Return a fragment's sections, or None if scriv can't parse it
+
+    scriv's reStructuredText parser asserts on headings it doesn't support, and
+    `scriv collect` would fail on the same fragment, so it's reported by path
+    rather than as a traceback.
+    """
+    try:
+        return scriv.sections_from_fragment(fragment)
+    except AssertionError:
+        return None
+
+
 def _report_empty_fragments(app: App) -> bool:
-    """Report an app's changelog fragments that have no content"""
+    """Report an app's changelog fragments that have no content or don't parse"""
+    # Parsed as scriv would collect it, so a fragment left as the template
+    # `changelog create` writes, all comments, counts as empty.
     with chdir(app.absolute_path):
         scriv = Scriv()
-        fragments = scriv.fragments_to_combine()
-        for fragment in fragments:
-            fragment.read()
+        parsed = [
+            (fragment, _fragment_sections(scriv, fragment))
+            for fragment in scriv.fragments_to_combine()
+        ]
 
-    empty_fragments = [
-        fragment for fragment in fragments if not fragment.content.strip()
-    ]
+    unparseable = [fragment for fragment, sections in parsed if sections is None]
+    empty_fragments = [fragment for fragment, sections in parsed if sections == {}]
 
-    if not empty_fragments:
-        return False
+    for heading, fragments in (
+        ("could not be parsed by scriv", unparseable),
+        ("have no content", empty_fragments),
+    ):
+        if fragments:
+            echo(f"Changelog(s) are present in {app.relative_path} but {heading}:")
+            for fragment in fragments:
+                echo(f"\t{fragment.path}")
+            echo("")
 
-    echo(f"Changelog(s) are present in {app.relative_path} but have no content:")
-
-    for fragment in empty_fragments:
-        echo(f"\t{fragment.path}")
-
-    echo("")
-
-    return True
+    return bool(unparseable or empty_fragments)
 
 
 def _report_mixed_release(app: App, changes: Changes) -> bool:
@@ -131,7 +148,7 @@ def check(ctx: Context, project: Project, base: str, target: str):
     for app in require_apps(project):
         changes = app.get_changes(base_commit=base_commit, target_commit=target_commit)
 
-        if changes.has_source_changes and not changes.has_changelogd_changes:
+        if changes.has_source_changes and not changes.has_entry_changes:
             echo(f"Changelog(s) are missing in {app.relative_path} for these changes:")
             for change in changes.source_changes:
                 _echo_change(change)

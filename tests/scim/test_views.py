@@ -4,6 +4,7 @@ import json
 import logging
 import operator
 import random
+import sys
 from collections.abc import Callable
 from functools import reduce
 from http import HTTPStatus
@@ -846,6 +847,128 @@ def test_user_search_rejects_undecodable_value(scim_client, filter_value):
 
     assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
     assert "Invalid filter string" in resp.json()["detail"]
+
+
+def _post_search(scim_client, filter_query):
+    return scim_client.post(
+        reverse("ol-scim:users-search"),
+        content_type="application/scim+json",
+        data=json.dumps(
+            {"schemas": [constants.SchemaURI.SERACH_REQUEST], "filter": filter_query}
+        ),
+    )
+
+
+UNPARSEABLE_FILTER = 'userName eq "unterminated'
+# pyparsing's own message also ends "(at char 25)", so match the whole phrase
+UNPARSEABLE_DETAIL = "Unable to parse filter at char 25"
+
+
+def test_user_search_rejects_unparseable_filter(scim_client):
+    """A filter the parser can't parse is a 400 from POST /.search, not a 500"""
+    resp = _post_search(scim_client, UNPARSEABLE_FILTER)
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert UNPARSEABLE_DETAIL in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(("opening", "closing"), [("not (", ")"), ("emails[", "]")])
+def test_user_search_rejects_deeply_nested_filter(scim_client, opening, closing):
+    """Nesting deep enough to hit the recursion limit is a 400, not a 500"""
+    # every level takes at least one frame, so this overflows whatever the limit
+    depth = sys.getrecursionlimit()
+    nested = opening * depth + 'userName eq "x"' + closing * depth
+    resp = _post_search(scim_client, nested)
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert "nested too deeply" in resp.json()["detail"]
+
+
+def test_user_search_and_binds_tighter_than_or(scim_client):
+    """RFC 7644 3.4.2.2: `a or b and c` is `a or (b and c)`"""
+    user_a = UserFactory.create(username="a")
+    UserFactory.create(username="b")
+    UserFactory.create(username="c")
+
+    resp = _post_search(
+        scim_client, 'userName eq "a" or userName eq "b" and userName eq "c"'
+    )
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    assert [found["id"] for found in resp.json()["Resources"]] == [user_a.scim_id]
+
+
+@pytest.mark.parametrize("method", ["post", "get"])
+def test_user_search_long_alternating_chain(scim_client, method):
+    """A long chain that alternates and/or is searched, not a 500"""
+    user = UserFactory.create(username="u0")
+    UserFactory.create()
+    # each change of operator used to nest the Q() one level deeper, so a chain
+    # as long as the recursion limit overflowed it whatever the limit
+    terms = [f'userName eq "u{i}"' for i in range(sys.getrecursionlimit())]
+    # u0 or u1 and u2 or u3 and u4 ..., which only u0 matches
+    filter_query = terms[0] + "".join(
+        f" {'or' if i % 2 else 'and'} {term}" for i, term in enumerate(terms[1:], 1)
+    )
+
+    if method == "post":
+        resp = _post_search(scim_client, filter_query)
+    else:
+        resp = scim_client.get(reverse("ol-scim:users"), {"filter": filter_query})
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    assert [found["id"] for found in resp.json()["Resources"]] == [user.scim_id]
+
+
+@pytest.mark.parametrize("filter_query", ['bogusAttr eq "x"', 'name.middleName eq "x"'])
+def test_user_search_rejects_unknown_attribute(scim_client, filter_query):
+    """An attribute the model can't filter on is a 400, not a 500"""
+    resp = _post_search(scim_client, filter_query)
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert "unknown attribute" in resp.json()["detail"]
+
+
+def test_user_search_logs_unknown_attribute(scim_client, caplog):
+    """An unknown attribute is logged with its traceback, so a bad attr_map shows"""
+    with caplog.at_level(logging.WARNING, logger="mitol.scim.filters"):
+        _post_search(scim_client, 'bogusAttr eq "x"')
+
+    (record,) = (r for r in caplog.records if r.name == "mitol.scim.filters")
+    assert record.exc_info is not None
+    assert "bogusAttr" in str(record.exc_info[1])
+
+
+@pytest.mark.parametrize("method", ["post", "get"])
+def test_user_search_rejects_wrong_value_type(scim_client, method):
+    """A value the field can't hold, e.g. a non-boolean for active, is a 400"""
+    filter_query = 'active eq "maybe"'
+    if method == "post":
+        resp = _post_search(scim_client, filter_query)
+    else:
+        resp = scim_client.get(reverse("ol-scim:users"), {"filter": filter_query})
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert "Unable to filter: invalid value" in resp.json()["detail"]
+
+
+def test_user_search_by_emails_without_value(scim_client):
+    """`emails eq` matches the email case-insensitively, as `emails.value eq` does"""
+    user = UserFactory.create(email="Someone@Example.com")
+    UserFactory.create()
+
+    resp = _post_search(scim_client, 'emails eq "someone@example.com"')
+
+    assert resp.status_code == HTTPStatus.OK, f"Error response: {resp.content}"
+    assert [found["id"] for found in resp.json()["Resources"]] == [user.scim_id]
+
+
+def test_user_list_rejects_unparseable_filter(scim_client):
+    """A filter the parser can't parse is a 400 from GET /Users?filter=, not a 500"""
+    resp = scim_client.get(reverse("ol-scim:users"), {"filter": UNPARSEABLE_FILTER})
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert UNPARSEABLE_DETAIL in resp.json()["detail"]
 
 
 @pytest.mark.django_db(transaction=True)

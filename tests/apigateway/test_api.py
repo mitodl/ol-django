@@ -63,6 +63,20 @@ def test_create_userinfo_header():
     assert result["sub"] == user.global_id
 
 
+def test_create_userinfo_header_tuple_mapped_field(settings):
+    """A ("field", override) entry reads the field it names."""
+    settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP = {
+        "user_fields": {"sub": "global_id", "name": ("first_name", False)},
+        "additional_models": {},
+    }
+    user = SsoUserFactory.create(first_name="Mary")
+    header_name = settings.MITOL_APIGATEWAY_USERINFO_HEADER_NAME.replace("HTTP_", "")
+    header_data = api.create_userinfo_header(user)
+    result = json.loads(base64.b64decode(header_data[header_name]).decode())
+
+    assert result == {"sub": user.global_id, "name": "Mary"}
+
+
 @pytest.mark.parametrize("obj_type", ["request", "scope"])
 @pytest.mark.parametrize(
     "raw_header",
@@ -83,6 +97,19 @@ def test_decode_x_header_malformed(caplog, obj_type, raw_header):
     assert api.decode_x_header(request) is None
     assert api.get_user_id_from_userinfo_header(request) is None
     assert any(record.levelname == "WARNING" for record in caplog.records)
+
+
+@pytest.mark.parametrize("obj_type", ["request", "scope"])
+@pytest.mark.parametrize("user_info", [{}, {"email": "no-id@example.com"}])
+def test_get_user_id_warns_without_id_field(caplog, obj_type, user_info):
+    """A decoded header with no ID field logs a warning naming the field."""
+
+    payload = base64.b64encode(json.dumps(user_info).encode()).decode()
+    request = generate_apisix_request(obj_type, payload)
+
+    assert api.get_user_id_from_userinfo_header(request) is None
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert settings.MITOL_APIGATEWAY_USERINFO_ID_FIELD in caplog.text
 
 
 def test_get_username_honors_lookup_field(settings):

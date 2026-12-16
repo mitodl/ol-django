@@ -1,10 +1,15 @@
+import logging
 import operator
 from collections.abc import Callable
+from functools import reduce
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import FieldError, ValidationError
 from django.db.models import Model, Q
 from mitol.scim.parser import Filters, TermType
-from pyparsing import ParseResults
+from pyparsing import ParseBaseException, ParseResults
+
+logger = logging.getLogger(__name__)
 
 
 class FilterQuery:
@@ -74,19 +79,26 @@ class FilterQuery:
 
     @classmethod
     def _filters(cls, parsed: ParseResults) -> Q:
+        """
+        Combine a chain of filter expressions joined by and/or.
+
+        RFC 7644 3.4.2.2 binds "and" tighter than "or", so the chain is an OR
+        of AND groups. Built that way, the Q() stays two levels deep however
+        long the chain is. Folding it left to right instead nested one level
+        per change of operator, which overflowed Django's recursion in
+        Query._add_q.
+        """
         parsed_iter = iter(parsed)
-        q = cls._filter_expr(next(parsed_iter))
+        or_groups = [[cls._filter_expr(next(parsed_iter))]]
 
-        try:
-            while operator := cls._logical_op(next(parsed_iter)):
-                filter_q = cls._filter_expr(next(parsed_iter))
+        for logical_op, filter_expr in zip(parsed_iter, parsed_iter, strict=True):
+            q = cls._filter_expr(filter_expr)
+            if cls._logical_op(logical_op) is operator.and_:
+                or_groups[-1].append(q)
+            else:
+                or_groups.append([q])
 
-                # combine the previous and next Q() objects using the bitwise operator
-                q = operator(q, filter_q)
-        except StopIteration:
-            pass
-
-        return q
+        return reduce(operator.or_, (reduce(operator.and_, qs) for qs in or_groups))
 
     @classmethod
     def _logical_op(cls, parsed: ParseResults) -> Callable[[Q, Q], Q] | None:
@@ -104,12 +116,40 @@ class FilterQuery:
 
     @classmethod
     def search(cls, filter_query, request=None):  # noqa: ARG003
-        """Create a search query"""
-        parsed = Filters.parse_string(filter_query, parse_all=True)
+        """
+        Create a search query.
 
-        return cls.model_cls.objects.select_related(*cls.related_selects).filter(
-            cls._filters(parsed)
-        )
+        :raises ValueError: if the filter can't be parsed, names an attribute
+            the model has no field for, or compares one with a value its field
+            can't hold, which the search views return as a 400
+        """
+        try:
+            parsed = Filters.parse_string(filter_query, parse_all=True)
+        except ParseBaseException as exc:
+            # pyparsing's message can be a repr of the grammar it expected,
+            # which tells a client nothing, so report only where parsing stopped
+            msg = f"Unable to parse filter at char {exc.loc}"
+            raise ValueError(msg) from exc
+        except RecursionError as exc:
+            # nested "not (" or valuePath brackets recurse several frames per level
+            msg = "Unable to parse filter: nested too deeply"
+            raise ValueError(msg) from exc
+
+        users = cls.model_cls.objects.select_related(*cls.related_selects)
+        try:
+            return users.filter(cls._filters(parsed))
+        except FieldError as exc:
+            # an attribute missing from attr_map is passed through as a field
+            # name (which is how `id eq` works), so one the model lacks lands
+            # here, and so does a typo in a subclass's attr_map: log it so the
+            # second doesn't hide behind a 400
+            logger.warning("SCIM filter names no model field", exc_info=True)
+            msg = "Unable to filter: unknown attribute"
+            raise ValueError(msg) from exc
+        except ValidationError as exc:
+            # e.g. `active eq "maybe"`, which a BooleanField can't hold
+            msg = f"Unable to filter: invalid value: {'; '.join(exc.messages)}"
+            raise ValueError(msg) from exc
 
 
 class UserFilterQuery(FilterQuery):
@@ -118,6 +158,7 @@ class UserFilterQuery(FilterQuery):
     attr_map: dict[tuple[str, str | None], tuple[str, ...]] = {
         ("userName", None): ("username",),
         ("emails", "value"): ("email",),
+        ("emails", None): ("email",),
         ("active", None): ("is_active",),
         ("name", "givenName"): ("first_name",),
         ("name", "familyName"): ("last_name",),

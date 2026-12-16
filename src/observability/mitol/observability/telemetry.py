@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.metadata
 import logging
 import os
+import socket
 
 from django.conf import settings
 from opentelemetry import metrics, trace
@@ -52,7 +53,18 @@ def _get_resource() -> Resource:
         "k8s.node.name": os.environ.get("KUBERNETES_NODE_NAME"),
     }
     attributes.update({k: v for k, v in k8s_map.items() if v})
-    return Resource.create(attributes)
+    resource = Resource.create(attributes)
+    # Each process exports its own cumulative counters, so each needs its own
+    # service.instance.id. With several workers per pod (granian, gunicorn,
+    # uwsgi) every worker otherwise inherits the pod's id from
+    # OTEL_RESOURCE_ATTRIBUTES, their counters land on one series, and rate()
+    # reads each switch between them as a counter reset.
+    base_id = (
+        resource.attributes.get("service.instance.id")
+        or os.environ.get("KUBERNETES_POD_NAME")
+        or socket.gethostname()
+    )
+    return resource.merge(Resource({"service.instance.id": f"{base_id}-{os.getpid()}"}))
 
 
 def _auto_instrument() -> None:

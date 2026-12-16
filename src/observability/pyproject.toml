@@ -10,7 +10,7 @@ dependencies = [
     "django>=5.2",
     "mitol-django-common",
     "opentelemetry-api>=1.31.0",
-    "opentelemetry-sdk>=1.31.0",
+    "opentelemetry-sdk>=1.44.0",
     "opentelemetry-exporter-otlp-proto-http>=1.31.0",
     "opentelemetry-exporter-otlp-proto-grpc>=1.31.0",
     "structlog>=24.0.0",

@@ -29,17 +29,24 @@ class ApisixUserMiddleware(RemoteUserMiddleware):
 
     def process_request(self, request):
         """
-        Modify the header to contain username, pass off to RemoteUserMiddleware.
+        Set REMOTE_USER from the userinfo header's ID and log that user in.
 
-        RemoteUserMiddleware only recognizes the session user as the header
-        user by comparing on USERNAME_FIELD, while REMOTE_USER holds the value
-        of MITOL_APIGATEWAY_USER_LOOKUP_FIELD. Where the two fields differ it
-        logs the session out and back in on every request, which flushes the
+        A missing header, or one with no usable ID, takes RemoteUserMiddleware's
+        missing-header path with any REMOTE_USER the app server set removed. A
+        request with no authenticated user is passed to RemoteUserMiddleware.
+
+        An authenticated request skips RemoteUserMiddleware's same-user check.
+        That check compares on USERNAME_FIELD, while REMOTE_USER holds the value
+        of MITOL_APIGATEWAY_USER_LOOKUP_FIELD, and where the two fields differ
+        it logs the session out and back in on every request, which flushes the
         session, rotates the session key and CSRF token, and rewrites
-        last_login. So when the session user already matches on the lookup
-        field, the session is kept, but the user is still passed through
-        authenticate() so the backend's configure_user runs on every request
-        (e.g. to apply userinfo updates or reconcile related data).
+        last_login. Instead the header goes to authenticate(), whose backend
+        resolves it on its own lookup field and clean_username(), and the
+        session is kept when that returns the session user. configure_user
+        still runs on every request (e.g. to apply userinfo updates or
+        reconcile related data). If authenticate() returns no user or a
+        different one, this acts on that result itself, since
+        RemoteUserMiddleware would authenticate again.
         """
 
         log.debug("ApisixUserMiddleware.process_request: started")
@@ -47,26 +54,37 @@ class ApisixUserMiddleware(RemoteUserMiddleware):
         if settings.MITOL_APIGATEWAY_DISABLE_MIDDLEWARE:
             return
 
+        user_id = None
         if request.META.get(settings.MITOL_APIGATEWAY_USERINFO_HEADER_NAME):
             user_id = get_user_id_from_userinfo_header(request)
-            request.META["REMOTE_USER"] = user_id
 
-            lookup_field = settings.MITOL_APIGATEWAY_USER_LOOKUP_FIELD
-            if (
-                user_id
-                and request.user.is_authenticated
-                and getattr(request.user, lookup_field, None) == user_id
-            ):
-                user = auth.authenticate(request, remote_user=user_id)
-                if user is not None and user.pk == request.user.pk:
-                    request.user = user
-                    return
-                # The header no longer resolves to the session user (e.g. it
-                # was deactivated). Fall through to RemoteUserMiddleware, which
-                # handles it as on main: it logs out a session stored by a
-                # RemoteUserBackend and tries a fresh login, unless
-                # USERNAME_FIELD is the lookup field, where its own same-user
-                # check returns early.
+        if not user_id:
+            # No header, or one with no usable ID (it didn't decode, or has no
+            # ID field). Either way RemoteUserMiddleware's missing-header path
+            # applies, so PersistentApisixUserMiddleware keeps the session.
+            request.META.pop("REMOTE_USER", None)
+            super().process_request(request)
+            return
+
+        request.META["REMOTE_USER"] = user_id
+
+        if request.user.is_authenticated:
+            user = auth.authenticate(request, remote_user=user_id)
+            if user is not None and user.pk == request.user.pk:
+                request.user = user
+                return
+            # The header names someone else, or no longer resolves to the
+            # session user (e.g. configure_user raised, which
+            # ApisixRemoteUserBackend turns into None). RemoteUserMiddleware
+            # would authenticate a second time, running configure_user again,
+            # so act on this result as it would: log out the session only if a
+            # RemoteUserBackend logged it in (a ModelBackend session stays),
+            # then log in the user authenticate() returned, if any.
+            self._remove_invalid_user(request)
+            if user is not None:
+                request.user = user
+                auth.login(request, user)
+            return
 
         super().process_request(request)
 
