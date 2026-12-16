@@ -2693,7 +2693,7 @@ requires-dist = [
 
 [[package]]
 name = "mitol-django-payment-gateway"
-version = "2026.11.23"
+version = "2026.12.16"
 source = { editable = "src/payment_gateway" }
 dependencies = [
     { name = "certifi" },

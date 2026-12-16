@@ -6,6 +6,27 @@ and this project uses date-based versioning.
 
 <!-- scriv-insert-here -->
 
+<a id='changelog-2026.12.16'></a>
+## [2026.12.16] - 2026-12-16
+
+### Changed
+
+- `StripePaymentGateway.perform_refund` now returns a `ProcessorResponse` (state `ACCEPT`, `PENDING`, `CANCEL`, or `ERROR`; the Stripe refund as a dict in `response_data`) instead of a raw `stripe.Refund`.
+- `PaymentGateway.create_refund_request` and `start_refund` accept processor-specific keyword arguments, passed on to `get_refund_request` and `perform_refund`.
+- `StripePaymentGateway.perform_refund` sends an idempotency key (derived from the PaymentIntent, amount, and reason unless `idempotency_key` is given) so a refund isn't made twice.
+- `InvalidStripeCheckoutSessionError` now has a message when the checkout session has no `payment_intent`.
+
+### Fixed
+
+- Corrected the `STRIPE_REFUND_REASON_FRAUD` value to `fraudulent`.
+- Stripe refund amounts now respect the currency's decimal places (e.g. JPY, KWD) rather than assuming cents.
+
+### Security
+
+- Compare CyberSource response signatures in constant time with `hmac.compare_digest`.
+- Return `False` instead of raising for a CyberSource response with no `signature`, no or non-string `signed_field_names`, a signed field missing from the payload, or a signed field name or value that can't be UTF-8 encoded, or a body that isn't an object. These failures are logged at WARNING with the reason, never the values or signature.
+- Raise `ImproperlyConfigured` when validating with an unset, blank or non-UTF-8-encodable `MITOL_PAYMENT_GATEWAY_CYBERSOURCE_SECURITY_KEY`. A blank key previously let anyone sign a response.
+
 <a id='changelog-2026.11.23'></a>
 ## [2026.11.23] - 2026-11-23
 
