@@ -329,14 +329,33 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
 
     def authenticate(self, request, remote_user):
         """
-        Authenticate the user
+        Authenticate the user, or stop Django from trying any other backend.
+
+        Returning None for a refused user would let Django go on to the next
+        backend with the same credentials. django-oauth-toolkit's accepts any
+        credentials, so a refused user's request that also carries an access
+        token would be logged in as the token's owner.
+
+        :param request: the HTTP request, or a Channels scope dict
+        :param remote_user: the lookup field value from the gateway
+        :returns: the authenticated user, or None if ``remote_user`` is empty
+        :raises PermissionDenied: if the user is refused (e.g. inactive, or
+            unknown with MITOL_APIGATEWAY_USERINFO_CREATE off) or an error
+            stopped them from being authenticated
         """
+        if not remote_user:
+            return None
         try:
             with transaction.atomic():
-                return super().authenticate(request, remote_user)
-        except Exception:
+                user = super().authenticate(request, remote_user)
+        except Exception as exc:
             log.exception("Unable to authenticate api gateway user")
-            return None
+            msg = "Unable to authenticate api gateway user"
+            raise PermissionDenied(msg) from exc
+        if user is None:
+            msg = "The api gateway user was refused"
+            raise PermissionDenied(msg)
+        return user
 
     def _user_authenticated(self, request, user, *, created):
         """

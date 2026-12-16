@@ -72,6 +72,7 @@ Finally, import the settings:
 ```python
 # in your project's settings.py
 from mitol.common.envs import import_settings_modules
+
 import_settings_modules(globals(), "mitol.apigateway.settings")
 ```
 
@@ -120,6 +121,8 @@ These settings are unlikely to need adjustment:
 > Remote users are matched to users in the app database based on the `ID_FIELD` setting above. If the middleware can't find the user, it can optionally create a new user. You may want to turn this off if the application syncs the user database with the identity provider in some way (e.g. SCIM) or if users have to be vetted through some other means. This does mean that users will either be denied access to the system or will be unrecognized (and thus anonymous) until their accounts are created.
 >
 > A new user is inserted with the mapped userinfo values, an unusable password (the identity provider holds the credentials) and `is_active=True`. An unknown identity whose email matches only _inactive_ accounts is refused and logged as `refused_inactive_email_match` rather than given a second, active account; whether to reactivate or relink the old account is an administrator's decision.
+>
+> A refused user (inactive, unknown with creation off, or failed by an error) is anonymous. `ApisixRemoteUserBackend.authenticate()` raises `PermissionDenied` for one, so Django doesn't go on to the app's other backends. Code that calls the backend directly, rather than through `django.contrib.auth.authenticate()`, has to handle that.
 >
 > When an existing user is matched to the remote user, the backend can update the user's data with what has been attached to the request. Only columns whose values changed are written, so `post_save` receivers on the user and the `additional_models` fire only when something changed. A header value for a model field is converted to that field's type before it is compared (a header `123` for a text field holding `"123"` is not a change, and with `USE_TZ` on a naive datetime is read in the default time zone), and a value the field can't convert fails the login. Turn this on only when nothing else writes your users. The userinfo is only refreshed at login, so with a backchannel such as SCIM it overwrites newer changes (e.g. an email change) on every request until the user logs in again. Without a backchannel, it is how existing users pick up changes from the identity provider.
 

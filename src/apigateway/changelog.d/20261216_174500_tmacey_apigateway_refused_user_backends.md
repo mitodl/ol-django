@@ -1,0 +1,3 @@
+### Fixed
+
+- A request from a user the gateway backend refuses (inactive, unknown with creation off, or failed by an error) no longer goes on to the app's other authentication backends. With django-oauth-toolkit's `OAuth2Backend` listed, such a request that also carried a valid access token was logged in as the token's owner, in a session that outlived both the token and the gateway session. `ApisixRemoteUserBackend.authenticate()` now raises `PermissionDenied` instead of returning `None`, which is how Django stops at a backend. Code that calls it directly, rather than through `django.contrib.auth.authenticate()`, has to handle that. It still returns `None` when there is no remote user.

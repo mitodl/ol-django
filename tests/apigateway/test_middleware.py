@@ -2,6 +2,7 @@
 
 import base64
 import json
+from datetime import timedelta
 
 import faker
 import pytest
@@ -13,6 +14,7 @@ from django.contrib.auth.middleware import AuthenticationMiddleware
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.http import HttpResponse, QueryDict
 from django.test import RequestFactory
+from django.utils import timezone
 from mitol.apigateway.backends import ApisixRemoteUserBackend
 from mitol.apigateway.middleware import (
     ApisixUserMiddleware,
@@ -20,6 +22,7 @@ from mitol.apigateway.middleware import (
 )
 from mitol.apigateway.signals import user_synced
 from mitol.common.factories.defaults import SsoUserFactory
+from oauth2_provider.models import AccessToken
 
 from testapp.main.utils import generate_apisix_request, generate_fake_apisix_payload
 
@@ -291,6 +294,41 @@ def test_middleware_same_user_deactivated_logs_out_once(mocker):
     authenticate.assert_called_once()
     configure_user.assert_called_once()
     login_failed.assert_called_once()
+
+
+@pytest.mark.parametrize("has_session", [False, True])
+def test_middleware_refused_user_is_not_logged_in_by_token(settings, has_session):
+    """
+    A refused user's request isn't logged in as the owner of its access token.
+
+    django-oauth-toolkit's backend accepts any credentials, so Django would try
+    it next. The session it starts would outlive the gateway's and the token's.
+    """
+    settings.AUTHENTICATION_BACKENDS = [
+        BACKEND,
+        "oauth2_provider.backends.OAuth2Backend",
+    ]
+    token = AccessToken.objects.create(
+        user=SsoUserFactory.create(),
+        token="test-token",  # noqa: S106
+        expires=timezone.now() + timedelta(hours=1),
+    )
+    refused = SsoUserFactory.create()
+    payload, _ = generate_fake_apisix_payload(user=refused)
+    request = (
+        logged_in_request(refused, payload)
+        if has_session
+        else generate_apisix_request("request", payload)
+    )
+    request.META["HTTP_AUTHORIZATION"] = f"Bearer {token.token}"
+    User.objects.filter(pk=refused.pk).update(is_active=False)
+    if has_session:
+        request.user.refresh_from_db()
+
+    ApisixUserMiddleware(lambda req: HttpResponse()).process_request(request)  # noqa: ARG005
+
+    assert request.user.is_anonymous
+    assert auth.SESSION_KEY not in request.session
 
 
 @pytest.mark.usefixtures("apisix_backend")
