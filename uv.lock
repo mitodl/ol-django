@@ -2225,7 +2225,7 @@ wheels = [
 
 [[package]]
 name = "mitol-django-apigateway"
-version = "2026.12.10"
+version = "2026.12.16"
 source = { editable = "src/apigateway" }
 dependencies = [
     { name = "channels" },

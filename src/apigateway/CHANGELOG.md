@@ -6,6 +6,39 @@ and this project uses date-based versioning.
 
 <!-- scriv-insert-here -->
 
+<a id='changelog-2026.12.16'></a>
+## [2026.12.16] - 2026-12-16
+
+### Removed
+
+- `ApisixUserMiddleware` no longer copies `?next=` into an unsigned `next` cookie on every response.
+
+### Added
+
+- `ApiGatewayLoginView` (`applogin/`, URL name `apigateway-login`): sends the user on to a validated `next` after the gateway login, routes an anonymous request through `LOGIN_URL`, and has hooks for first-login onboarding (`is_first_login`, `handle_first_login`, `get_onboarding_url`, `should_skip_onboarding`, `get_onboarding_redirect_url`, `get_first_login_redirect_url`).
+- `is_safe_redirect_url` helper. Relative URLs and the request's own host are always allowed; on HTTPS only HTTPS URLs are.
+- Settings `MITOL_APIGATEWAY_DEFAULT_POST_LOGIN_DEST`, `MITOL_APIGATEWAY_NEW_USER_LOGIN_URL`, `MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_NAME` and `MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_MAX_AGE`.
+
+### Changed
+
+- With no gateway header, or one with no usable ID, the middleware ignores a `REMOTE_USER` that the app server set in `request.META`. Only the gateway's userinfo header can log a user in.
+- A userinfo header that decodes but has no ID field logs a warning naming the field, so a misconfigured `MITOL_APIGATEWAY_USERINFO_ID_FIELD` shows up in the logs instead of the header being dropped silently.
+
+- `ApiGatewayLogoutView` carries `next` across the gateway and Keycloak logout hop in a signed, HttpOnly, SameSite=Lax cookie (Secure on HTTPS, 60 seconds), validated when written and when read, and deleted when used. A `next` longer than 2048 characters once encoded falls back to the default destination.
+- `MITOL_APIGATEWAY_LOGOUT_URL` defaults to `/logout/oidc` instead of `/logout`.
+- The logout view's URL name is `apigateway-logout` instead of `logout`.
+- `mitol.apigateway.views.get_redirect_url` takes keyword-only `param_names`, `cookie_values` and a required `default`, and no longer reads the unsigned `next` cookie. It validates every candidate and returns the first safe one, always allows the request's own host, and on HTTPS only allows HTTPS URLs.
+- The README-routing examples use `logout_path: "/logout/oidc"` and point `post_logout_redirect_uri` at the app's logout view.
+
+### Fixed
+
+- A userinfo header that carries no usable ID (it doesn't decode, isn't a JSON object, or has no ID field) is handled like a missing header, so `PersistentApisixUserMiddleware` keeps the session instead of logging it out.
+- When the header names the session user but `authenticate()` no longer returns that user (e.g. `configure_user` raised, which `ApisixRemoteUserBackend` turns into `None`), the middleware acts on that result directly. It used to fall through to `RemoteUserMiddleware`, which authenticated a second time, running `configure_user` twice and sending `user_login_failed` twice. As `RemoteUserMiddleware` does, it logs the session out only if a `RemoteUserBackend` logged it in (a `ModelBackend` session stays logged in), then logs in the user `authenticate()` returned, if it returned a different one. This also applies when `USERNAME_FIELD` is the lookup field, where the old fall-through kept the session.
+- For a request with an authenticated user, the middleware leaves the same-user check to the backend's `authenticate()`, which resolves the header on its own `lookup_field` and `clean_username()` and compares the values as strings, and keeps the session when it returns the session user. A non-string lookup field (e.g. a `UUIDField`) or a backend subclass that overrides either one no longer logs the user out and back in on every request.
+- A header for someone other than a user attached to the request without a login session (e.g. by other middleware) switches to the header user. It used to raise `KeyError` from `RemoteUserMiddleware.clean_username()`.
+
+- A userinfo update that violates a constraint (e.g. a username or email the identity provider moved to this user before the other user's row was updated) no longer fails the login. The changed columns are applied and saved one at a time, each in a savepoint, so only the failing column keeps its stored value and the user's other changes still save. On that path the user model's `pre_save` and `post_save` receivers fire once per column rather than once per update. An error log names the columns, the constraint and the user's pk. A deactivation that fails this way fails the login instead of leaving the user active. Before, `authenticate()` caught the `IntegrityError` and returned `None`, so with the default lookup field a user already found by `sub` was anonymous on every request until the conflict was fixed by hand.
+
 <a id='changelog-2026.12.10'></a>
 ## [2026.12.10] - 2026-12-10
 
