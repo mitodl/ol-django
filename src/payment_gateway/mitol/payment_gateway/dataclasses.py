@@ -136,7 +136,7 @@ class ProcessorResponse:
     response_code: str
     transaction_id: str
     # In some cases we would need this data as traceback (Can be saved in the Transaction entries in Database)  # noqa: E501
-    response_data: str
+    response_data: str | dict
 
     STATE_ACCEPTED = "ACCEPT"
     STATE_DECLINED = "DECLINE"
