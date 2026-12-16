@@ -2,10 +2,11 @@
 
 import logging
 from collections.abc import Iterable
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from django.conf import settings
 from django.contrib.auth import logout
+from django.core import signing
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect, resolve_url
 from django.utils.encoding import iri_to_uri
@@ -15,6 +16,24 @@ from django.views import View
 log = logging.getLogger(__name__)
 
 LOGOUT_NEXT_COOKIE_SALT = "mitol.apigateway.logout-next"
+# The longest encoded next the logout cookie carries. A longer one (e.g. a few
+# hundred non-ASCII characters) can push the response headers past a proxy's
+# header buffer (nginx's proxy_buffer_size is 4k by default), which fails the
+# logout with a 502 after the Django session has already ended. The same
+# number as url_has_allowed_host_and_scheme's limit, applied to the encoded URL.
+LOGOUT_NEXT_COOKIE_MAX_URL_LENGTH = 2048
+# How much of a rejected URL to log.
+LOGGED_URL_MAX_LENGTH = 200
+
+
+def _with_query(url: str, query: str) -> str:
+    """Return url with query appended to its query string, before any fragment."""
+    if not query:
+        return url
+    parts = urlsplit(url)
+    return urlunsplit(
+        parts._replace(query=f"{parts.query}&{query}" if parts.query else query)
+    )
 
 
 def is_safe_redirect_url(request: HttpRequest, url: str | None) -> bool:
@@ -57,18 +76,30 @@ def get_redirect_url(
         if is_safe_redirect_url(request, candidate):
             return candidate  # type: ignore[return-value]
         if candidate:
-            log.info("Ignoring unsafe redirect URL %r", candidate)
+            log.info(
+                "Ignoring unsafe redirect URL %.*r", LOGGED_URL_MAX_LENGTH, candidate
+            )
     return default
 
 
 def _logout_next_cookie_value(request: HttpRequest) -> str | None:
     """Return the logout next URL cookie if its signature and age check out."""
-    return request.get_signed_cookie(
-        settings.MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_NAME,
-        default=None,
-        salt=LOGOUT_NEXT_COOKIE_SALT,
-        max_age=settings.MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_MAX_AGE,
-    )
+    try:
+        return request.get_signed_cookie(
+            settings.MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_NAME,
+            salt=LOGOUT_NEXT_COOKIE_SALT,
+            max_age=settings.MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_MAX_AGE,
+        )
+    except KeyError:
+        return None
+    except signing.SignatureExpired:
+        # e.g. the Keycloak round trip took longer than the cookie's max age.
+        log.info("Ignoring an expired logout next cookie")
+        return None
+    except signing.BadSignature:
+        # e.g. a cookie planted from a sibling domain, or a SECRET_KEY mismatch.
+        log.info("Ignoring a logout next cookie with a bad signature")
+        return None
 
 
 class ApiGatewayLogoutView(View):
@@ -110,12 +141,19 @@ class ApiGatewayLogoutView(View):
             logout(request)
 
         if request.META.get(settings.MITOL_APIGATEWAY_USERINFO_HEADER_NAME):
+            # A cookie value can only carry Latin-1, so encode the URL the way
+            # HttpResponseRedirect encodes Location.
+            cookie_next_url = iri_to_uri(next_url)
+            if len(cookie_next_url) > LOGOUT_NEXT_COOKIE_MAX_URL_LENGTH:
+                log.info(
+                    "Ignoring a %d-character next, too long for the logout cookie",
+                    len(cookie_next_url),
+                )
+                cookie_next_url = iri_to_uri(self.get_default_redirect_url())
             response = redirect(settings.MITOL_APIGATEWAY_LOGOUT_URL)
             response.set_signed_cookie(
                 cookie_name,
-                # A cookie value can only carry Latin-1, so encode the URL the
-                # way HttpResponseRedirect encodes Location.
-                iri_to_uri(next_url),
+                cookie_next_url,
                 salt=LOGOUT_NEXT_COOKIE_SALT,
                 max_age=settings.MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_MAX_AGE,
                 secure=request.is_secure(),
@@ -147,6 +185,8 @@ class ApiGatewayLoginView(View):
     - should_skip_onboarding: whether to bypass onboarding for this request.
       Defaults to ?skip_onboarding= being set to anything but "0".
     - get_onboarding_redirect_url: the onboarding URL with next attached.
+    - get_first_login_redirect_url: where a first login goes when onboarding
+      isn't shown (skipped, or no onboarding URL). Defaults to next.
     - handle_first_login: side effects of a first login (set a flag, send a
       welcome email). It runs whether or not onboarding is shown, e.g. with
       ?skip_onboarding=1. Put side effects that only belong to showing
@@ -173,7 +213,8 @@ class ApiGatewayLoginView(View):
 
     def get_onboarding_url(self, request: HttpRequest) -> str | None:  # noqa: ARG002
         """Return the onboarding URL, or None if there is no onboarding flow."""
-        return settings.MITOL_APIGATEWAY_NEW_USER_LOGIN_URL or None
+        onboarding_url = settings.MITOL_APIGATEWAY_NEW_USER_LOGIN_URL
+        return resolve_url(onboarding_url) if onboarding_url else None
 
     def get_onboarding_redirect_url(
         self,
@@ -182,8 +223,15 @@ class ApiGatewayLoginView(View):
         next_url: str,
     ) -> str:
         """Return the onboarding URL with next_url attached."""
-        separator = "&" if "?" in onboarding_url else "?"
-        return f"{onboarding_url}{separator}{urlencode({'next': next_url})}"
+        return _with_query(onboarding_url, urlencode({"next": next_url}))
+
+    def get_first_login_redirect_url(
+        self,
+        request: HttpRequest,  # noqa: ARG002
+        next_url: str,
+    ) -> str:
+        """Return where a first login goes when onboarding isn't shown."""
+        return next_url
 
     def handle_first_login(self, request: HttpRequest) -> None:
         """Run side effects of a first login, whether or not onboarding is shown."""
@@ -203,11 +251,7 @@ class ApiGatewayLoginView(View):
         login_path = urlsplit(login_url).path
         if login_path in {request.path, request.path_info}:
             return None
-        query = request.GET.urlencode()
-        if not query:
-            return HttpResponseRedirect(login_url)
-        separator = "&" if urlsplit(login_url).query else "?"
-        return HttpResponseRedirect(f"{login_url}{separator}{query}")
+        return HttpResponseRedirect(_with_query(login_url, request.GET.urlencode()))
 
     def get(
         self,
@@ -221,20 +265,23 @@ class ApiGatewayLoginView(View):
             if gateway_redirect is not None:
                 return gateway_redirect
 
-        default = self.get_default_redirect_url()
+        first_login = request.user.is_authenticated and self.is_first_login(request)
         redirect_url = get_redirect_url(
-            request, param_names=self.next_param_names, default=default
+            request,
+            param_names=(
+                self.signup_next_param_names if first_login else self.next_param_names
+            ),
+            default=self.get_default_redirect_url(),
         )
 
-        if request.user.is_authenticated and self.is_first_login(request):
-            redirect_url = get_redirect_url(
-                request, param_names=self.signup_next_param_names, default=default
-            )
+        if first_login:
             onboarding_url = self.get_onboarding_url(request)
             if onboarding_url and not self.should_skip_onboarding(request):
                 redirect_url = self.get_onboarding_redirect_url(
                     request, onboarding_url, redirect_url
                 )
+            else:
+                redirect_url = self.get_first_login_redirect_url(request, redirect_url)
             self.handle_first_login(request)
 
         return HttpResponseRedirect(redirect_url)

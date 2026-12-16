@@ -1,8 +1,11 @@
 """Tests for the login and logout views."""
 
+import logging
+
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory
+from django.test.utils import override_script_prefix
 from django.urls import reverse
 from mitol.apigateway.views import (
     LOGOUT_NEXT_COOKIE_SALT,
@@ -109,6 +112,21 @@ def test_logout_with_gateway_session(
     return_leg = client.get(LOGOUT_PATH, secure=secure)
     assert return_leg.url == expected
     assert return_leg.cookies[COOKIE_NAME]["max-age"] == 0
+    assert return_leg.cookies[COOKIE_NAME]["samesite"] == "Lax"
+
+
+def test_logout_too_long_next_falls_back_to_default(client, gateway_header, caplog):
+    """
+    A next too long to carry in the cookie falls back to the default rather
+    than overflowing a proxy's header buffer.
+    """
+    caplog.set_level(logging.INFO, logger="mitol.apigateway.views")
+    response = client.get(LOGOUT_PATH, {"next": "/" + "中" * 500}, **gateway_header)
+
+    assert response.url == "/logout/oidc"
+    client.cookies[COOKIE_NAME] = response.cookies[COOKIE_NAME].value
+    assert client.get(LOGOUT_PATH).url == "/after-logout"
+    assert "too long for the logout cookie" in caplog.text
 
 
 @pytest.fixture(params=[False, True], ids=["http", "https"])
@@ -144,15 +162,17 @@ def test_logout_without_gateway_session(client, user, next_url, expected):
     assert COOKIE_NAME not in response.cookies
 
 
-def test_logout_ignores_unsigned_cookie(client):
+def test_logout_ignores_unsigned_cookie(client, caplog):
     """A cookie planted without the app's signature (e.g. from a sibling domain)
     is ignored.
     """
+    caplog.set_level(logging.INFO, logger="mitol.apigateway.views")
     client.cookies[COOKIE_NAME] = "/planted"
     response = client.get(LOGOUT_PATH)
 
     assert response.url == "/after-logout"
     assert response.cookies[COOKIE_NAME]["max-age"] == 0
+    assert "logout next cookie with a bad signature" in caplog.text
 
 
 def test_logout_validates_cookie_on_read(client):
@@ -176,11 +196,13 @@ def test_logout_unsafe_query_falls_through_to_cookie(client):
     assert response.url == "/from-cookie"
 
 
-def test_logout_expired_cookie(client, settings):
+def test_logout_expired_cookie(client, settings, caplog):
     """A cookie older than its max age is ignored."""
+    caplog.set_level(logging.INFO, logger="mitol.apigateway.views")
     client.cookies[COOKIE_NAME] = signed_cookie_value(client, "/from-cookie")
     settings.MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_MAX_AGE = -1
     assert client.get(LOGOUT_PATH).url == "/after-logout"
+    assert "expired logout next cookie" in caplog.text
 
 
 def test_middleware_writes_no_next_cookie(client, gateway_header):
@@ -229,6 +251,31 @@ def test_login_anonymous_on_login_url_does_not_loop(client, settings):
     assert response.url == "/dashboard"
 
 
+def test_login_anonymous_on_login_url_name_under_script_prefix(settings):
+    """
+    A LOGIN_URL given as a URL name resolves under the script prefix, and
+    matches the request's full path rather than its path_info.
+    """
+    settings.LOGIN_URL = "apigateway-login"
+    request = RequestFactory().get(
+        LOGIN_PATH, {"next": "/dashboard"}, SCRIPT_NAME="/prefix"
+    )
+    request.user = AnonymousUser()
+    assert request.path == f"/prefix{LOGIN_PATH}"
+
+    with override_script_prefix("/prefix/"):
+        response = ApiGatewayLoginView.as_view()(request)
+
+    assert response.url == "/dashboard"
+
+
+def test_login_anonymous_off_login_url_name(client, settings):
+    """A LOGIN_URL given as a URL name is resolved before redirecting to it."""
+    settings.LOGIN_URL = "apigateway-logout"
+    response = client.get(LOGIN_PATH, {"next": "/dashboard"})
+    assert response.url == f"{LOGOUT_PATH}?next=%2Fdashboard"
+
+
 class FirstLoginView(ApiGatewayLoginView):
     """Login view that treats every login as a first login."""
 
@@ -257,7 +304,23 @@ class FirstLoginView(ApiGatewayLoginView):
             "/onboarding",
             "/onboarding?next=%2Fa",
         ),
+        (
+            {"next": "/a", "signup_next": "/b"},
+            "/onboarding#step1",
+            "/onboarding?next=%2Fb#step1",
+        ),
+        (
+            {"next": "/a", "signup_next": "/b"},
+            "apigateway-logout",
+            f"{LOGOUT_PATH}?next=%2Fb",
+        ),
         ({"next": "/a", "signup_next": "/b", "skip_onboarding": "1"}, "/o", "/b"),
+        ({"next": "/a", "signup_next": "/b", "skip_onboarding": "true"}, "/o", "/b"),
+        (
+            {"next": "/a", "signup_next": "/b", "skip_onboarding": "0"},
+            "/o",
+            "/o?next=%2Fb",
+        ),
         ({"next": "/a", "signup_next": "/b"}, "", "/b"),
     ],
 )
@@ -272,6 +335,44 @@ def test_login_first_login(settings, user, query, onboarding_url, expected):
 
     assert response.url == expected
     assert FirstLoginView.handled
+
+
+class NewUserFlagLoginView(FirstLoginView):
+    """First-login view that flags the destination when onboarding is skipped."""
+
+    def get_first_login_redirect_url(self, request, next_url):  # noqa: ARG002
+        """Tell the destination page about the new account."""
+        return f"{next_url}?is_new_user=1"
+
+
+@pytest.mark.parametrize(
+    ("query", "onboarding_url", "expected"),
+    [
+        ({"next": "/a", "skip_onboarding": "1"}, "/o", "/a?is_new_user=1"),
+        ({"next": "/a"}, "", "/a?is_new_user=1"),
+        ({"next": "/a"}, "/o", "/o?next=%2Fa"),
+    ],
+)
+def test_login_first_login_redirect_hook(
+    settings, user, query, onboarding_url, expected
+):
+    """get_first_login_redirect_url sets the destination when onboarding isn't shown."""
+    settings.MITOL_APIGATEWAY_NEW_USER_LOGIN_URL = onboarding_url
+    request = RequestFactory().get(LOGIN_PATH, query)
+    request.user = user
+
+    assert NewUserFlagLoginView.as_view()(request).url == expected
+
+
+def test_login_first_login_logs_unsafe_next_once(settings, user, caplog):
+    """A first login looks next up once, so an unsafe one is logged once."""
+    caplog.set_level(logging.INFO, logger="mitol.apigateway.views")
+    settings.MITOL_APIGATEWAY_NEW_USER_LOGIN_URL = ""
+    request = RequestFactory().get(LOGIN_PATH, {"next": "https://evil.example.com/"})
+    request.user = user
+
+    assert FirstLoginView.as_view()(request).url == "/after-login"
+    assert caplog.text.count("Ignoring unsafe redirect URL") == 1
 
 
 def test_login_first_login_needs_authenticated_user(settings):
@@ -304,3 +405,13 @@ def test_get_redirect_url_checks_every_candidate():
         get_redirect_url(request, cookie_values=[None, "/cookie"], default="/d")
         == "/cookie"
     )
+
+
+def test_get_redirect_url_truncates_logged_url(caplog):
+    """An unsafe URL is logged truncated, not whole."""
+    caplog.set_level(logging.INFO, logger="mitol.apigateway.views")
+    request = RequestFactory().get("/", {"next": "/" + "a" * 5000})
+
+    assert get_redirect_url(request, default="/d") == "/d"
+    (record,) = caplog.records
+    assert len(record.getMessage()) < 300  # noqa: PLR2004
