@@ -492,8 +492,9 @@ class UserAdapter(SCIMUser):
         Move a username that was the user's email to the email a PATCH set.
 
         Keycloak realms with email as username change the username along with
-        the email, but scim-for-keycloak's PATCH for an email change carries
-        no userName, or a null one, which is ignored. Without this the user
+        the email, but when scim-for-keycloak replays an email change from its
+        retry queue, the PATCH carries no userName, or a null one, which is
+        ignored. Without this the user
         keeps the old email as username, and the plugin's ``userName eq``
         lookup for that user stops matching. The username stays put when it
         wasn't the old email, when the email changed only in case, when the
