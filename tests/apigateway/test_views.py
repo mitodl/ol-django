@@ -1,6 +1,7 @@
 """Tests for the login and logout views."""
 
 import logging
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from django.contrib.auth.models import AnonymousUser
@@ -10,6 +11,7 @@ from django.urls import reverse
 from mitol.apigateway.views import (
     LOGOUT_NEXT_COOKIE_SALT,
     ApiGatewayLoginView,
+    ApiGatewayLogoutView,
     get_redirect_url,
 )
 from mitol.common.factories.defaults import SsoUserFactory
@@ -203,6 +205,81 @@ def test_logout_expired_cookie(client, settings, caplog):
     settings.MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_MAX_AGE = -1
     assert client.get(LOGOUT_PATH).url == "/after-logout"
     assert "expired logout next cookie" in caplog.text
+
+
+class IdpLogoutView(ApiGatewayLogoutView):
+    """A logout view that also ends the identity provider's session."""
+
+    def get_idp_logout_url(self, request, state):  # noqa: ARG002
+        """Return an end-session URL carrying state."""
+        return f"https://idp.example.com/logout?{urlencode({'state': state})}"
+
+
+def idp_logout(query=None, **extra):
+    """Send an anonymous request to IdpLogoutView."""
+    request = RequestFactory().get(LOGOUT_PATH, query or {}, **extra)
+    request.user = AnonymousUser()
+    return IdpLogoutView.as_view()(request)
+
+
+def idp_state(response):
+    """Return the state a logout redirect sent to the identity provider."""
+    url = urlsplit(response.url)
+    assert url.netloc == "idp.example.com"
+    return parse_qs(url.query)["state"][0]
+
+
+@pytest.mark.parametrize(
+    ("next_url", "expected"),
+    [
+        ("/search?q=1", "/search?q=1"),
+        ("https://ocw.mit.edu/courses", "https://ocw.mit.edu/courses"),
+        ("https://evil.example.com/", "/after-logout"),
+        ("/caf\u00e9\u20ac", "/caf%C3%A9%E2%82%AC"),
+        ("/" + "\u4e2d" * 500, "/after-logout"),
+        (None, "/after-logout"),
+    ],
+)
+def test_logout_without_gateway_session_ends_idp_session(next_url, expected):
+    """The user goes to the identity provider once, then on to a validated next."""
+    response = idp_logout({"next": next_url} if next_url else {})
+
+    assert idp_logout({"state": idp_state(response)}).url == expected
+
+
+def test_logout_bad_idp_state_does_not_loop(caplog):
+    """A state that doesn't verify still marks the return leg."""
+    caplog.set_level(logging.INFO, logger="mitol.apigateway.views")
+
+    assert idp_logout({"state": "forged"}).url == "/after-logout"
+    assert "bad signature" in caplog.text
+
+
+def test_logout_validates_idp_state_on_read(settings):
+    """A next that was allowed when state was signed is checked again on return."""
+    state = idp_state(idp_logout({"next": "https://ocw.mit.edu/courses"}))
+    settings.MITOL_APIGATEWAY_ALLOWED_REDIRECT_HOSTS = []
+
+    assert idp_logout({"state": state}).url == "/after-logout"
+
+
+def test_logout_framed_skips_idp():
+    """Open edX's hidden iframe can't show the identity provider's confirmation."""
+    response = idp_logout({"no_redirect": "1", "next": "/search"})
+
+    assert response.url == "/search"
+
+
+def test_logout_gateway_return_leg_skips_idp(client):
+    """The gateway already ended the identity provider's session."""
+    cookie = signed_cookie_value(client, "/search")
+
+    assert idp_logout(HTTP_COOKIE=f"{COOKIE_NAME}={cookie}").url == "/search"
+
+
+def test_logout_with_gateway_session_goes_through_gateway(gateway_header):
+    """The gateway's logout sends the ID token, so it needs no confirmation."""
+    assert idp_logout(**gateway_header).url == "/logout/oidc"
 
 
 def test_middleware_writes_no_next_cookie(client, gateway_header):
