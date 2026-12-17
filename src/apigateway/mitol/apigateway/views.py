@@ -170,7 +170,7 @@ class ApiGatewayLogoutView(View):
         idp_logout_url = self.get_idp_logout_url(
             request, signing.dumps(state_next_url, salt=LOGOUT_STATE_SALT)
         )
-        if idp_logout_url is None:
+        if not idp_logout_url:
             return None
         if next_length > LOGOUT_NEXT_COOKIE_MAX_URL_LENGTH:
             log.info(

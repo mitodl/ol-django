@@ -131,13 +131,17 @@ def test_logout_too_long_next_falls_back_to_default(client, gateway_header, capl
     assert "too long for the logout cookie" in caplog.text
 
 
-def test_logout_long_next_without_idp_is_kept(client, caplog):
+@pytest.mark.parametrize("idp_logout_url", [None, "", "https://idp.example.com/"])
+def test_logout_long_next_dropped_only_for_idp(caplog, mocker, idp_logout_url):
     """A plain redirect carries next itself, so the state's limit doesn't apply."""
     caplog.set_level(logging.INFO, logger="mitol.apigateway.views")
-    response = client.get(LOGOUT_PATH, {"next": "/" + "中" * 500})
+    mocker.patch.object(
+        IdpLogoutView, "get_idp_logout_url", return_value=idp_logout_url
+    )
+    response = idp_logout({"next": "/" + "中" * 500})
 
-    assert response.url == "/" + "%E4%B8%AD" * 500
-    assert "too long" not in caplog.text
+    assert response.url == (idp_logout_url or "/" + "%E4%B8%AD" * 500)
+    assert ("too long for the logout state" in caplog.text) is bool(idp_logout_url)
 
 
 @pytest.fixture(params=[False, True], ids=["http", "https"])
