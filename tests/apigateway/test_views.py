@@ -131,6 +131,15 @@ def test_logout_too_long_next_falls_back_to_default(client, gateway_header, capl
     assert "too long for the logout cookie" in caplog.text
 
 
+def test_logout_long_next_without_idp_is_kept(client, caplog):
+    """A plain redirect carries next itself, so the state's limit doesn't apply."""
+    caplog.set_level(logging.INFO, logger="mitol.apigateway.views")
+    response = client.get(LOGOUT_PATH, {"next": "/" + "中" * 500})
+
+    assert response.url == "/" + "%E4%B8%AD" * 500
+    assert "too long" not in caplog.text
+
+
 @pytest.fixture(params=[False, True], ids=["http", "https"])
 def secure(request):
     """Run a test over plain and secure requests."""

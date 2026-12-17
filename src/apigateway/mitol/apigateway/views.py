@@ -164,16 +164,20 @@ class ApiGatewayLogoutView(View):
     ) -> HttpResponse | None:
         """Return a redirect to the identity provider's logout, if this app uses it."""
         state_next_url = iri_to_uri(next_url)
-        if len(state_next_url) > LOGOUT_NEXT_COOKIE_MAX_URL_LENGTH:
-            log.info(
-                "Ignoring a %d-character next, too long for the logout state",
-                len(state_next_url),
-            )
+        next_length = len(state_next_url)
+        if next_length > LOGOUT_NEXT_COOKIE_MAX_URL_LENGTH:
             state_next_url = iri_to_uri(self.get_default_redirect_url())
         idp_logout_url = self.get_idp_logout_url(
             request, signing.dumps(state_next_url, salt=LOGOUT_STATE_SALT)
         )
-        return HttpResponseRedirect(idp_logout_url) if idp_logout_url else None
+        if idp_logout_url is None:
+            return None
+        if next_length > LOGOUT_NEXT_COOKIE_MAX_URL_LENGTH:
+            log.info(
+                "Ignoring a %d-character next, too long for the logout state",
+                next_length,
+            )
+        return HttpResponseRedirect(idp_logout_url)
 
     def get(
         self,
@@ -218,9 +222,9 @@ class ApiGatewayLogoutView(View):
             )
             return response
 
-        # A signed cookie means the gateway just logged the user out. Any state,
-        # even one that doesn't verify, means the identity provider did: going
-        # back there over a bad signature would loop.
+        # A signed cookie means a gateway logout started in the last minute. Any
+        # state, even one that doesn't verify, means the identity provider sent
+        # the user back: returning there over a bad signature would loop.
         is_return_leg = cookie_next_value is not None or self.state_param in request.GET
         if not is_return_leg and self.no_redirect_param not in request.GET:
             idp_response = self._idp_logout_redirect(request, next_url)
