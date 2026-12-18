@@ -47,7 +47,8 @@ INSTALLED_APPS = [
 Then, add the backend and the middleware:
 
 ```python
-# You may need to add authentication backends as-is
+# You may need to add authentication backends as-is. This one goes before any
+# that accepts arbitrary credentials, e.g. django-oauth-toolkit's OAuth2Backend.
 
 AUTHENTICATION_BACKENDS = [
     "mitol.apigateway.backends.ApisixRemoteUserBackend",
@@ -72,6 +73,7 @@ Finally, import the settings:
 ```python
 # in your project's settings.py
 from mitol.common.envs import import_settings_modules
+
 import_settings_modules(globals(), "mitol.apigateway.settings")
 ```
 
@@ -120,6 +122,8 @@ These settings are unlikely to need adjustment:
 > Remote users are matched to users in the app database based on the `ID_FIELD` setting above. If the middleware can't find the user, it can optionally create a new user. You may want to turn this off if the application syncs the user database with the identity provider in some way (e.g. SCIM) or if users have to be vetted through some other means. This does mean that users will either be denied access to the system or will be unrecognized (and thus anonymous) until their accounts are created.
 >
 > A new user is inserted with the mapped userinfo values, an unusable password (the identity provider holds the credentials) and `is_active=True`. An unknown identity whose email matches only _inactive_ accounts is refused and logged as `refused_inactive_email_match` rather than given a second, active account; whether to reactivate or relink the old account is an administrator's decision.
+>
+> A refused user (inactive, unknown with creation off, or failed by an error) is anonymous after the middleware runs, unless the request already has a session that another backend (e.g. `ModelBackend`) started. `ApisixRemoteUserBackend.authenticate()` raises `PermissionDenied` for one, so Django doesn't go on to the backends listed after it. It can't stop one listed before it: with `OAuth2Backend` first, a gateway user's request that carries someone else's access token is logged in as the token's owner, refused or not. Code that calls the backend directly, rather than through `django.contrib.auth.authenticate()`, has to handle that.
 >
 > When an existing user is matched to the remote user, the backend can update the user's data with what has been attached to the request. Only columns whose values changed are written, so `post_save` receivers on the user and the `additional_models` fire only when something changed. A header value for a model field is converted to that field's type before it is compared (a header `123` for a text field holding `"123"` is not a change, and with `USE_TZ` on a naive datetime is read in the default time zone), and a value the field can't convert fails the login. Turn this on only when nothing else writes your users. The userinfo is only refreshed at login, so with a backchannel such as SCIM it overwrites newer changes (e.g. an email change) on every request until the user logs in again. Without a backchannel, it is how existing users pick up changes from the identity provider.
 
@@ -190,6 +194,8 @@ To log a user out, route them through `ApiGatewayLogoutView`, not straight to th
 ### Logging In
 
 `ApiGatewayLoginView` (`applogin/`, URL name `apigateway-login`) sends a user on to `next` once the gateway has logged them in. Mount it on a route where the gateway requires authentication. The `openid-connect` plugin keeps the original request URI, query string included, across the Keycloak round trip, so `next` arrives as a query parameter. An anonymous request that reaches the view anywhere other than `settings.LOGIN_URL` is redirected to `LOGIN_URL` with its query string, so it goes through the gateway's login rather than on to `next` unauthenticated. That makes `LOGIN_URL` part of the setup: set it to a path the gateway protects (a path or a URL name). With Django's default, `/accounts/login/`, an anonymous request is sent there instead.
+
+A user with a gateway session that the app refuses (e.g. an inactive one) is also anonymous here. The view sends them to `MITOL_APIGATEWAY_LOGOUT_URL` and drops `next`, because a restricted page there would send them back to the login path in a loop. For the same reason, `MITOL_APIGATEWAY_DEFAULT_POST_LOGOUT_DEST` has to be a page that doesn't require login. A user whose authentication failed on an error (e.g. a lost database connection) is logged out the same way, since the view can't tell the two apart.
 
 For first-login handling, subclass it and override `is_first_login` (and, as needed, `handle_first_login`, `get_onboarding_url`, `should_skip_onboarding`, `get_onboarding_redirect_url` and `get_first_login_redirect_url`). A first login goes to the onboarding URL with `next` set to `?signup_next=` (or `?next=`), unless `?skip_onboarding=` is set to anything but `0`. When onboarding isn't shown, it goes to `get_first_login_redirect_url`, which defaults to that same `next` (override it to e.g. flag the destination page that the account is new). `handle_first_login` runs on every first login, including one that skips onboarding, so a side effect that should only happen when onboarding is shown (e.g. marking it complete) belongs in `get_onboarding_redirect_url`.
 

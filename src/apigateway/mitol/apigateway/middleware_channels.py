@@ -13,11 +13,13 @@ the user changes through some other means, or your websocket users will continue
 to be logged in even if they've logged out elsewhere.
 """
 
+import contextlib
 import logging
 
 from channels.auth import AuthMiddleware
 from channels.db import database_sync_to_async
 from channels.sessions import CookieMiddleware, SessionMiddleware
+from django.core.exceptions import PermissionDenied
 from mitol.apigateway.api import get_user_id_from_userinfo_header
 from mitol.apigateway.backends import ApisixRemoteUserBackend
 
@@ -37,7 +39,8 @@ def get_apisix_user(scope):
     user = None
     if user_id:
         backend = ApisixRemoteUserBackend()
-        user = backend.authenticate(request=scope, remote_user=user_id)
+        with contextlib.suppress(PermissionDenied):
+            user = backend.authenticate(request=scope, remote_user=user_id)
 
     from django.contrib.auth.models import AnonymousUser  # noqa: PLC0415
 
