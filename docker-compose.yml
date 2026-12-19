@@ -10,7 +10,7 @@ services:
     - "${POSTGRES_PORT:-55432}:5432"
 
   redis:
-    image: redis@sha256:c88d347edef6249a6d2293f926f1eeb48bd40c57cbcd02c07f52e7f1fd2cb46b
+    image: redis@sha256:f0f308ce3b9a22a57e11df9e8d7fdfc48daf4351c3ca3d2c017a2fb0e9df071a
     ports:
     - "${REDIS_PORT:-36379}:6379"
 
