@@ -2,7 +2,7 @@
 services:
 
   db:
-    image: postgres@sha256:78481659c47e862334611ccdaf7c369c986b3046da9857112f3b309114a65fb4
+    image: postgres@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
     environment:
       POSTGRES_DB: ol_django
       POSTGRES_PASSWORD: postgres
