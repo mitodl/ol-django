@@ -2828,7 +2828,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.5.0" },
     { name = "click-log", specifier = ">=0.4.0" },
     { name = "cloup", specifier = ">=4.0.0" },
-    { name = "gitpython", specifier = ">=3.1.62" },
+    { name = "gitpython", specifier = ">=3.2.1" },
     { name = "scriv", extras = ["toml"], specifier = ">=1.8.0" },
     { name = "tomlkit", specifier = ">=0.13.3" },
 ]
