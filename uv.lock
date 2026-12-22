@@ -2263,7 +2263,7 @@ requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "django-anymail", specifier = ">=6.0" },
     { name = "django-stubs", specifier = ">=1.13.1" },
-    { name = "djangorestframework", specifier = ">=3.0.0" },
+    { name = "djangorestframework", specifier = ">=3.18.3" },
     { name = "djoser", specifier = "==2.3.4" },
     { name = "mitol-django-common", editable = "src/common" },
     { name = "mitol-django-mail", editable = "src/mail" },
@@ -2305,7 +2305,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.1,<9" },
     { name = "dj-database-url", specifier = ">=2" },
     { name = "django", specifier = ">=5.2" },
-    { name = "djangorestframework", marker = "extra == 'drf'", specifier = ">=3.14" },
+    { name = "djangorestframework", marker = "extra == 'drf'", specifier = ">=3.18.3" },
     { name = "factory-boy", marker = "extra == 'factories'", specifier = ">=3.2" },
     { name = "opentelemetry-api", specifier = ">=1.31.0" },
     { name = "opentelemetry-instrumentation-django", extras = ["asgi"], marker = "extra == 'django'", specifier = ">=0.50b0" },
@@ -2336,6 +2336,9 @@ dependencies = [
 celery = [
     { name = "celery" },
 ]
+drf = [
+    { name = "djangorestframework" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -2351,11 +2354,12 @@ requires-dist = [
     { name = "django-redis", specifier = "~=6.0" },
     { name = "django-stubs", specifier = ">=1.13.1" },
     { name = "django-webpack-loader", specifier = ">=0.7.0" },
+    { name = "djangorestframework", marker = "extra == 'drf'", specifier = ">=3.18.3" },
     { name = "pytz", specifier = ">=2020.4" },
     { name = "requests", specifier = ">=2.20.0" },
     { name = "typing-extensions" },
 ]
-provides-extras = ["celery"]
+provides-extras = ["celery", "drf"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2384,7 +2388,7 @@ requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "django-oauth-toolkit", specifier = ">=1.3.3" },
     { name = "django-stubs", specifier = ">=1.13.1" },
-    { name = "djangorestframework", specifier = ">=3.0.0" },
+    { name = "djangorestframework", specifier = ">=3.18.3" },
     { name = "factory-boy", specifier = "~=3.2" },
     { name = "mitol-django-common", editable = "src/common" },
     { name = "requests", specifier = ">=2.20.0" },
@@ -2505,7 +2509,7 @@ requires-dist = [
     { name = "certifi", specifier = ">=2026.10.19" },
     { name = "django", specifier = ">=5.2" },
     { name = "django-stubs", specifier = ">=1.13.1" },
-    { name = "djangorestframework", specifier = ">=3.0.0" },
+    { name = "djangorestframework", specifier = ">=3.18.3" },
     { name = "factory-boy", specifier = "~=3.2" },
     { name = "hubspot-api-client", specifier = "==12.0.0" },
     { name = "mitol-django-common", editable = "src/common" },
@@ -2704,15 +2708,22 @@ dependencies = [
     { name = "stripe" },
 ]
 
+[package.optional-dependencies]
+drf = [
+    { name = "djangorestframework" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "certifi", specifier = ">=2026.10.19" },
     { name = "cybersource-rest-client-python", specifier = ">=0.0.79,<0.0.80" },
     { name = "django", specifier = ">=5.2" },
     { name = "django-stubs", specifier = ">=1.13.1" },
+    { name = "djangorestframework", marker = "extra == 'drf'", specifier = ">=3.18.3" },
     { name = "mitol-django-common", editable = "src/common" },
     { name = "stripe", specifier = ">=15.3.0" },
 ]
+provides-extras = ["drf"]
 
 [[package]]
 name = "mitol-django-scim"
@@ -2767,6 +2778,7 @@ dependencies = [
     { name = "boto3" },
     { name = "django" },
     { name = "django-stubs" },
+    { name = "djangorestframework" },
     { name = "mitol-django-common" },
 ]
 
@@ -2775,6 +2787,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.37.11,<2.0" },
     { name = "django", specifier = ">=5.2" },
     { name = "django-stubs", specifier = ">=1.13.1" },
+    { name = "djangorestframework", specifier = ">=3.18.3" },
     { name = "mitol-django-common", editable = "src/common" },
 ]
 
