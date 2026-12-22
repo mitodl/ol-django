@@ -10,6 +10,7 @@ import pytest
 from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import is_password_usable
+from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, connection, transaction
 from django.db.models.signals import post_save, pre_save
 from django.test.utils import CaptureQueriesContext
@@ -137,11 +138,11 @@ def test_authenticate_unknown_user_without_create(settings):
     payload, user_info = generate_fake_apisix_payload()
     request = generate_apisix_request("request", payload)
 
-    result = ApisixRemoteUserBackend().authenticate(
-        request, remote_user=user_info[settings.MITOL_APIGATEWAY_USERINFO_ID_FIELD]
-    )
+    with pytest.raises(PermissionDenied):
+        ApisixRemoteUserBackend().authenticate(
+            request, remote_user=user_info[settings.MITOL_APIGATEWAY_USERINFO_ID_FIELD]
+        )
 
-    assert result is None
     assert not User.objects.exists()
 
 
@@ -409,13 +410,13 @@ def test_authenticate_fails_when_deactivation_violates_a_constraint(settings):
 
     pre_save.connect(reject_is_active, sender=User)
     try:
-        result = ApisixRemoteUserBackend().authenticate(
-            request, remote_user=test_user.global_id
-        )
+        with pytest.raises(PermissionDenied):
+            ApisixRemoteUserBackend().authenticate(
+                request, remote_user=test_user.global_id
+            )
     finally:
         pre_save.disconnect(reject_is_active, sender=User)
 
-    assert result is None
     test_user.refresh_from_db()
     assert (test_user.is_active, test_user.first_name) == (True, "Old")
 
@@ -572,11 +573,9 @@ def test_authenticate_refuses_an_unconvertible_header_value(settings, caplog):
         {"sub": test_user.global_id, "email_optin": "not a boolean"}
     )
 
-    result = ApisixRemoteUserBackend().authenticate(
-        request, remote_user=test_user.global_id
-    )
+    with pytest.raises(PermissionDenied):
+        ApisixRemoteUserBackend().authenticate(request, remote_user=test_user.global_id)
 
-    assert result is None
     assert "Unable to authenticate api gateway user" in caplog.text
     assert "ValidationError" in caplog.text
     assert UserProfile.objects.get(user=test_user).email_optin is True
@@ -630,11 +629,9 @@ def test_authenticate_refuses_unknown_identity_with_inactive_email(settings, cap
     _, user_info = generate_fake_apisix_payload()
     request = _userinfo_request({**user_info, "email": "someone@example.com"})
 
-    result = ApisixRemoteUserBackend().authenticate(
-        request, remote_user=user_info["sub"]
-    )
+    with pytest.raises(PermissionDenied):
+        ApisixRemoteUserBackend().authenticate(request, remote_user=user_info["sub"])
 
-    assert result is None
     assert User.objects.count() == 1
     assert "refused_inactive_email_match" in caplog.text
     assert f"inactive_user_id={inactive.pk}" in caplog.text
@@ -947,11 +944,11 @@ def test_authenticate_refuses_inactive_email_when_email_is_the_lookup_field(
     _, user_info = generate_fake_apisix_payload()
     request = _userinfo_request({**user_info, "email": "someone@example.com"})
 
-    result = ApisixRemoteUserBackend().authenticate(
-        request, remote_user="someone@example.com"
-    )
+    with pytest.raises(PermissionDenied):
+        ApisixRemoteUserBackend().authenticate(
+            request, remote_user="someone@example.com"
+        )
 
-    assert result is None
     assert User.objects.count() == 1
     assert f"inactive_user_id={inactive.pk}" in caplog.text
 
@@ -1144,12 +1141,12 @@ def test_user_synced_not_sent_for_inactive_user(
     payload, _ = generate_fake_apisix_payload(user=test_user)
     request = generate_apisix_request("request", payload)
 
-    with django_capture_on_commit_callbacks(execute=True) as callbacks:
-        result = ApisixRemoteUserBackend().authenticate(
-            request, remote_user=test_user.global_id
-        )
+    with (
+        django_capture_on_commit_callbacks(execute=True) as callbacks,
+        pytest.raises(PermissionDenied),
+    ):
+        ApisixRemoteUserBackend().authenticate(request, remote_user=test_user.global_id)
 
-    assert result is None
     assert callbacks == []
     synced_receiver.assert_not_called()
 
