@@ -9,7 +9,7 @@ license = "BSD-3-Clause"
 requires-python = ">=3.11"
 readme = "README.md"
 dependencies = [
-    "GitPython>=3.1.62",
+    "GitPython>=3.2.1",
     "bumpver>=2026.1132",
     "certifi>=2026.10.19",
     "click>=8.5.0",
