@@ -1,12 +1,16 @@
 """Tests for the Apigateway API."""
 
 import base64
+import importlib
 import json
 
 import faker
 import pytest
 from django.conf import settings
+from django.views.debug import SafeExceptionReporterFilter
 from mitol.apigateway import api
+from mitol.apigateway import settings as apigateway_settings
+from mitol.common.envs import env
 from mitol.common.factories.defaults import SsoUserFactory
 
 from testapp.main.utils import generate_apisix_request, generate_fake_apisix_payload
@@ -124,3 +128,85 @@ def test_get_username_honors_lookup_field(settings):
     request = generate_apisix_request("request", payload)
 
     assert api.get_username_from_userinfo_header(request) == user.username
+
+
+def add_proof(request, *values):
+    """Add X-Gateway-Secret headers to a generated request or scope."""
+
+    if isinstance(request, dict):
+        request["headers"] += [(b"x-gateway-secret", v.encode()) for v in values]
+    elif values:
+        # WSGI and ASGI both join a repeated header into one value
+        request.META["HTTP_X_GATEWAY_SECRET"] = ",".join(values)
+    return request
+
+
+@pytest.mark.parametrize("obj_type", ["request", "scope"])
+@pytest.mark.parametrize(
+    ("secrets", "proofs", "accepted"),
+    [
+        ([], [], True),
+        ([], ["anything"], True),
+        (["current"], ["current"], True),
+        (["new", "old"], ["old"], True),
+        (["current"], [], False),
+        (["current"], [""], False),
+        (["current"], ["wrong"], False),
+        (["current"], ["curren"], False),
+        (["current"], ["\u00e9"], False),
+        (["current"], ["current", "wrong"], False),
+        (["current"], ["wrong", "current"], False),
+        ([""], [], False),
+        ([""], [""], False),
+    ],
+)
+def test_decode_x_header_gateway_proof(  # noqa: PLR0913, PLR0917
+    settings, caplog, obj_type, secrets, proofs, accepted
+):
+    """With secrets configured, userinfo needs a matching proof header."""
+
+    settings.MITOL_APIGATEWAY_PROOF_SECRETS = secrets
+    payload, user_info = generate_fake_apisix_payload()
+    request = add_proof(generate_apisix_request(obj_type, payload), *proofs)
+
+    assert api.decode_x_header(request) == (user_info if accepted else None)
+    assert ("HTTP_X_GATEWAY_SECRET" in caplog.text) is not accepted
+
+
+def test_create_userinfo_header_includes_proof(settings):
+    """A test client using the helper gets past the proof check."""
+
+    settings.MITOL_APIGATEWAY_PROOF_SECRETS = ["new", "old"]
+
+    headers = api.create_userinfo_header(SsoUserFactory.create())
+
+    assert headers.get("X_GATEWAY_SECRET") == "new"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("", []), (" , ", []), ("one", ["one"]), ("new, old,\n", ["new", "old"])],
+)
+def test_proof_secrets_from_environment(monkeypatch, value, expected):
+    """A blank variable leaves the check off instead of refusing every login."""
+
+    monkeypatch.setenv("MITOL_APIGATEWAY_PROOF_SECRETS", value)
+    env.reset()
+    importlib.reload(apigateway_settings)
+    try:
+        assert expected == apigateway_settings.MITOL_APIGATEWAY_PROOF_SECRETS
+    finally:
+        monkeypatch.undo()
+        env.reload()
+        importlib.reload(apigateway_settings)
+
+
+def test_django_error_reports_mask_the_secret(rf):
+    """The header's name has to keep matching Django's sensitive-name pattern."""
+
+    request = rf.get("/", headers={"X-Gateway-Secret": "value"})
+    report = SafeExceptionReporterFilter().get_safe_request_meta(request)
+
+    assert report["HTTP_X_GATEWAY_SECRET"] == (
+        SafeExceptionReporterFilter.cleansed_substitute
+    )
