@@ -6,7 +6,7 @@ authors = [
     { name = "MIT Open Learning Engineering", email = "odl-devops@mit.edu" }
 ]
 dependencies = [
-  "mitol-django-common[celery]",
+  "mitol-django-common[celery,drf]",
   "mitol-django-mail",
   "mitol-django-authentication",
   "mitol-django-benchmark[drf,factories,django,postgres2]",

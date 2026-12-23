@@ -25,8 +25,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The wall-clock and trace passes prefer DRF's APIClient. Without it they fall
-# back to django.test.Client, which cannot force_authenticate.
+# The wall-clock, trace and memory passes prefer DRF's APIClient. Without it
+# they fall back to django.test.Client, which cannot force_authenticate.
 drf = ["djangorestframework>=3.18.3"]
 # Declarative seed steps of kind "factory" go through factory-boy.
 factories = ["factory-boy>=3.2"]
