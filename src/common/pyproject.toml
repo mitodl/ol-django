@@ -20,6 +20,10 @@ requires-python = ">=3.11"
 celery = [
   "celery>=5.5.0",
 ]
+# mitol.common.serializers
+drf = [
+  "djangorestframework>=3.18.3",
+]
 
 [dependency-groups]
 dev = [
