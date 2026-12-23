@@ -34,7 +34,8 @@ MITOL_APIGATEWAY_PROOF_SECRETS = [
 ]
 
 # The header the gateway sends its secret in. Django's error reports mask it
-# because its name contains SECRET.
+# because its name contains SECRET, so a replacement name should contain one of
+# the words Django looks for too (API, AUTH, TOKEN, KEY, SECRET, PASS, SIGNATURE).
 MITOL_APIGATEWAY_PROOF_HEADER_NAME = "HTTP_X_GATEWAY_SECRET"
 
 # The header that contains the value we want for user ID.

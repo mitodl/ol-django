@@ -13,7 +13,7 @@ log = logging.getLogger(__name__)
 User = get_user_model()
 
 
-def has_gateway_proof(request: HttpRequest | dict) -> bool:
+def has_gateway_proof(request: HttpRequest | dict | None) -> bool:
     """
     Return whether the request proves it came through the API gateway.
 
@@ -21,13 +21,16 @@ def has_gateway_proof(request: HttpRequest | dict) -> bool:
     on, in the MITOL_APIGATEWAY_PROOF_HEADER_NAME header. Without it, the
     userinfo header could have been written by anything that can reach the app.
 
-    :param request: the HTTP request, or a Channels scope dict
+    :param request: the HTTP request, a Channels scope dict, or None when the
+        caller of authenticate() didn't pass one, which proves nothing
     :returns: True if the header holds one of MITOL_APIGATEWAY_PROOF_SECRETS, or
         if that setting is empty, which turns the check off
     """
 
     if not settings.MITOL_APIGATEWAY_PROOF_SECRETS:
         return True
+    if request is None:
+        return False
 
     header_name = settings.MITOL_APIGATEWAY_PROOF_HEADER_NAME
     if isinstance(request, HttpRequest):

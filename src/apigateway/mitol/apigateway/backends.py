@@ -14,7 +14,11 @@ from django.core.exceptions import FieldDoesNotExist, PermissionDenied
 from django.db import IntegrityError, transaction
 from django.db.models.functions import Lower
 from django.utils import timezone
-from mitol.apigateway.api import decode_x_header, mapped_field_name
+from mitol.apigateway.api import (
+    decode_x_header,
+    has_gateway_proof,
+    mapped_field_name,
+)
 from mitol.apigateway.signals import user_synced
 from mitol.common.utils.config import SettingsRef
 
@@ -330,7 +334,14 @@ class ApisixRemoteUserBackend(RemoteUserCustomFieldBackend):
     def authenticate(self, request, remote_user):
         """
         Authenticate the user
+
+        The proof is checked here as well as in decode_x_header(), for a caller
+        that took ``remote_user`` from the request some other way, e.g. Django's
+        own RemoteUserMiddleware.
         """
+        if remote_user and not has_gateway_proof(request):
+            log.warning("Refusing to authenticate: the request has no gateway proof")
+            return None
         try:
             with transaction.atomic():
                 return super().authenticate(request, remote_user)
