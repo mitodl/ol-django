@@ -4,7 +4,7 @@ Settings for the apigateway app. See the README.md for more detail.
 These should be reasonable defaults - override (or pull from env) as necessary.
 """
 
-from mitol.common.envs import get_bool
+from mitol.common.envs import get_bool, get_delimited_list
 
 # apigateway configuration
 
@@ -14,6 +14,29 @@ MITOL_APIGATEWAY_DISABLE_MIDDLEWARE = False
 
 # The header that contains the user data from the upstream API gateway.
 MITOL_APIGATEWAY_USERINFO_HEADER_NAME = "HTTP_X_USERINFO"
+
+# Secrets that prove a request came through the API gateway. When any are set,
+# the userinfo header is ignored unless the proof header holds one of them.
+# Empty turns the check off. To rotate, list the new secret and the old one
+# until the gateway sends the new one.
+# Blank entries are dropped, so a variable set to an empty string is off too.
+MITOL_APIGATEWAY_PROOF_SECRETS = [
+    secret.strip()
+    for secret in get_delimited_list(
+        name="MITOL_APIGATEWAY_PROOF_SECRETS",
+        default=[],
+        description=(
+            "Comma-separated secrets, one of which the API gateway must send for "
+            "the userinfo header to be trusted"
+        ),
+    )
+    if secret.strip()
+]
+
+# The header the gateway sends its secret in. Django's error reports mask it
+# because its name contains SECRET, so a replacement name should contain one of
+# the words Django looks for too (API, AUTH, TOKEN, KEY, SECRET, PASS, SIGNATURE).
+MITOL_APIGATEWAY_PROOF_HEADER_NAME = "HTTP_X_GATEWAY_SECRET"
 
 # The header that contains the value we want for user ID.
 # This should match with USERNAME_FIELD in the user model.

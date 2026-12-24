@@ -631,3 +631,22 @@ def test_middleware_updates_lazy_session_user(mocker, apisix_backend):
     assert request.session.session_key == session_key
     test_user.refresh_from_db()
     assert test_user.email == user_info["email"]
+
+
+@pytest.mark.parametrize("proof", [None, "wrong", "secret"])
+def test_middleware_needs_gateway_proof(settings, proof):
+    """With a proof secret set, a header without it logs nobody in or creates them."""
+    settings.AUTHENTICATION_BACKENDS = [
+        "mitol.apigateway.backends.ApisixRemoteUserBackend",
+    ]
+    settings.MITOL_APIGATEWAY_PROOF_SECRETS = ["secret"]
+    payload, user_info = generate_fake_apisix_payload()
+    request = generate_apisix_request("request", payload)
+    if proof:
+        request.META["HTTP_X_GATEWAY_SECRET"] = proof
+
+    ApisixUserMiddleware(lambda req: HttpResponse()).process_request(request)  # noqa: ARG005
+
+    accepted = proof == "secret"
+    assert request.user.is_authenticated is accepted
+    assert User.objects.filter(global_id=user_info["sub"]).exists() is accepted
