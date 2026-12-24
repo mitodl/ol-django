@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 readme = "README.md"
 dependencies = [
     "django>=5.2",
+    "sqlparse>=0.6.1",
     # DATABASE_URL parsing when a step points Django at the scratch database.
     "dj-database-url>=2",
     "opentelemetry-api>=1.31.0",

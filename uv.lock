@@ -2232,6 +2232,7 @@ dependencies = [
     { name = "django" },
     { name = "django-stubs" },
     { name = "mitol-django-common" },
+    { name = "sqlparse" },
 ]
 
 [package.metadata]
@@ -2240,6 +2241,7 @@ requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "django-stubs", specifier = ">=1.13.1" },
     { name = "mitol-django-common", editable = "src/common" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [[package]]
@@ -2255,6 +2257,7 @@ dependencies = [
     { name = "djoser" },
     { name = "mitol-django-common" },
     { name = "mitol-django-mail" },
+    { name = "sqlparse" },
 ]
 
 [package.metadata]
@@ -2267,6 +2270,7 @@ requires-dist = [
     { name = "djoser", specifier = "==2.3.4" },
     { name = "mitol-django-common", editable = "src/common" },
     { name = "mitol-django-mail", editable = "src/mail" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [[package]]
@@ -2280,6 +2284,7 @@ dependencies = [
     { name = "opentelemetry-api" },
     { name = "opentelemetry-sdk" },
     { name = "pydantic" },
+    { name = "sqlparse" },
 ]
 
 [package.optional-dependencies]
@@ -2314,6 +2319,7 @@ requires-dist = [
     { name = "opentelemetry-sdk", specifier = ">=1.31.0" },
     { name = "psycopg", extras = ["c"], marker = "extra == 'postgres'", specifier = ">=3.2.4" },
     { name = "pydantic", specifier = ">=2" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 provides-extras = ["drf", "factories", "django", "postgres", "postgres2"]
 
@@ -2329,6 +2335,7 @@ dependencies = [
     { name = "django-webpack-loader" },
     { name = "pytz" },
     { name = "requests" },
+    { name = "sqlparse" },
     { name = "typing-extensions" },
 ]
 
@@ -2357,6 +2364,7 @@ requires-dist = [
     { name = "djangorestframework", marker = "extra == 'drf'", specifier = ">=3.18.3" },
     { name = "pytz", specifier = ">=2020.4" },
     { name = "requests", specifier = ">=2.20.0" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
     { name = "typing-extensions" },
 ]
 provides-extras = ["celery", "drf"]
@@ -2380,6 +2388,7 @@ dependencies = [
     { name = "factory-boy" },
     { name = "mitol-django-common" },
     { name = "requests" },
+    { name = "sqlparse" },
 ]
 
 [package.metadata]
@@ -2392,6 +2401,7 @@ requires-dist = [
     { name = "factory-boy", specifier = "~=3.2" },
     { name = "mitol-django-common", editable = "src/common" },
     { name = "requests", specifier = ">=2.20.0" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [[package]]
@@ -2404,6 +2414,7 @@ dependencies = [
     { name = "factory-boy" },
     { name = "faker" },
     { name = "mitol-django-common" },
+    { name = "sqlparse" },
 ]
 
 [package.metadata]
@@ -2413,6 +2424,7 @@ requires-dist = [
     { name = "factory-boy", specifier = "~=3.2" },
     { name = "faker", specifier = ">=4.17.1" },
     { name = "mitol-django-common", editable = "src/common" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [[package]]
@@ -2430,6 +2442,7 @@ dependencies = [
     { name = "mitol-django-common" },
     { name = "pygsheets" },
     { name = "pytz" },
+    { name = "sqlparse" },
 ]
 
 [package.metadata]
@@ -2444,6 +2457,7 @@ requires-dist = [
     { name = "mitol-django-common", editable = "src/common" },
     { name = "pygsheets", specifier = "==2.0.6" },
     { name = "pytz", specifier = ">=2020.4" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [[package]]
@@ -2456,6 +2470,7 @@ dependencies = [
     { name = "mitol-django-common" },
     { name = "mitol-django-google-sheets" },
     { name = "pluggy" },
+    { name = "sqlparse" },
 ]
 
 [package.metadata]
@@ -2465,6 +2480,7 @@ requires-dist = [
     { name = "mitol-django-common", editable = "src/common" },
     { name = "mitol-django-google-sheets", editable = "src/google_sheets" },
     { name = "pluggy", specifier = ">0.13.1" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [[package]]
@@ -2477,6 +2493,7 @@ dependencies = [
     { name = "mitol-django-common" },
     { name = "mitol-django-google-sheets" },
     { name = "pluggy" },
+    { name = "sqlparse" },
 ]
 
 [package.metadata]
@@ -2486,6 +2503,7 @@ requires-dist = [
     { name = "mitol-django-common", editable = "src/common" },
     { name = "mitol-django-google-sheets", editable = "src/google_sheets" },
     { name = "pluggy", specifier = ">0.13.1" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [[package]]
@@ -2501,6 +2519,7 @@ dependencies = [
     { name = "hubspot-api-client" },
     { name = "mitol-django-common" },
     { name = "requests" },
+    { name = "sqlparse" },
     { name = "urllib3" },
 ]
 
@@ -2514,6 +2533,7 @@ requires-dist = [
     { name = "hubspot-api-client", specifier = "==12.0.0" },
     { name = "mitol-django-common", editable = "src/common" },
     { name = "requests", specifier = ">=2.20.0" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
     { name = "urllib3", specifier = ">=1.26.5" },
 ]
 
@@ -2526,6 +2546,7 @@ dependencies = [
     { name = "django" },
     { name = "pydantic" },
     { name = "python-keycloak" },
+    { name = "sqlparse" },
 ]
 
 [package.dev-dependencies]
@@ -2540,6 +2561,7 @@ requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "pydantic" },
     { name = "python-keycloak", specifier = ">=7.1.1,<8" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [package.metadata.requires-dev]
@@ -2562,6 +2584,7 @@ dependencies = [
     { name = "html5lib" },
     { name = "mitol-django-common" },
     { name = "premailer" },
+    { name = "sqlparse" },
     { name = "toolz" },
 ]
 
@@ -2575,6 +2598,7 @@ requires-dist = [
     { name = "html5lib", specifier = ">=1.1" },
     { name = "mitol-django-common", editable = "src/common" },
     { name = "premailer", specifier = ">=3.7.0" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
     { name = "toolz", specifier = ">=0.10.0" },
 ]
 
@@ -2591,6 +2615,7 @@ dependencies = [
     { name = "mitol-django-common" },
     { name = "pytz" },
     { name = "requests" },
+    { name = "sqlparse" },
 ]
 
 [package.metadata]
@@ -2603,6 +2628,7 @@ requires-dist = [
     { name = "mitol-django-common", editable = "src/common" },
     { name = "pytz", specifier = ">=2020.4" },
     { name = "requests", specifier = ">=2.20.0" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [[package]]
@@ -2618,6 +2644,7 @@ dependencies = [
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
     { name = "pyyaml" },
+    { name = "sqlparse" },
     { name = "structlog" },
 ]
 
@@ -2652,6 +2679,7 @@ requires-dist = [
     { name = "opentelemetry-sdk", specifier = ">=1.44.0" },
     { name = "psycopg", extras = ["c"], marker = "extra == 'postgres'", specifier = ">=3.2.4" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
     { name = "structlog", specifier = ">=24.0.0" },
     { name = "structlog-sentry", marker = "extra == 'sentry'", specifier = ">=2.0.0" },
 ]
@@ -2667,6 +2695,7 @@ dependencies = [
     { name = "django-stubs" },
     { name = "mitol-django-common" },
     { name = "posthog" },
+    { name = "sqlparse" },
 ]
 
 [package.metadata]
@@ -2676,6 +2705,7 @@ requires-dist = [
     { name = "django-stubs", specifier = ">=1.13.1" },
     { name = "mitol-django-common", editable = "src/common" },
     { name = "posthog", specifier = ">=7.0.1,<8" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [[package]]
@@ -2686,6 +2716,7 @@ dependencies = [
     { name = "django" },
     { name = "django-stubs" },
     { name = "edx-opaque-keys" },
+    { name = "sqlparse" },
 ]
 
 [package.metadata]
@@ -2693,6 +2724,7 @@ requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "django-stubs", specifier = ">=1.13.1" },
     { name = "edx-opaque-keys", specifier = "==3.1.0" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [[package]]
@@ -2705,6 +2737,7 @@ dependencies = [
     { name = "django" },
     { name = "django-stubs" },
     { name = "mitol-django-common" },
+    { name = "sqlparse" },
     { name = "stripe" },
 ]
 
@@ -2721,6 +2754,7 @@ requires-dist = [
     { name = "django-stubs", specifier = ">=1.13.1" },
     { name = "djangorestframework", marker = "extra == 'drf'", specifier = ">=3.18.3" },
     { name = "mitol-django-common", editable = "src/common" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
     { name = "stripe", specifier = ">=15.3.0" },
 ]
 provides-extras = ["drf"]
@@ -2741,6 +2775,7 @@ dependencies = [
     { name = "requests" },
     { name = "requests-oauthlib" },
     { name = "scim2-filter-parser" },
+    { name = "sqlparse" },
     { name = "strenum" },
 ]
 
@@ -2765,6 +2800,7 @@ requires-dist = [
     { name = "requests", specifier = ">=2.32.0" },
     { name = "requests-oauthlib", specifier = ">=2.0" },
     { name = "scim2-filter-parser", specifier = ">=0.7" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
     { name = "strenum", specifier = ">=0.4.15" },
     { name = "strenum", marker = "python_full_version < '3.11'", specifier = ">=0.4.15" },
 ]
@@ -2780,6 +2816,7 @@ dependencies = [
     { name = "django-stubs" },
     { name = "djangorestframework" },
     { name = "mitol-django-common" },
+    { name = "sqlparse" },
 ]
 
 [package.metadata]
@@ -2789,6 +2826,7 @@ requires-dist = [
     { name = "django-stubs", specifier = ">=1.13.1" },
     { name = "djangorestframework", specifier = ">=3.18.3" },
     { name = "mitol-django-common", editable = "src/common" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [[package]]
@@ -2799,6 +2837,7 @@ dependencies = [
     { name = "django" },
     { name = "django-stubs" },
     { name = "edx-opaque-keys" },
+    { name = "sqlparse" },
 ]
 
 [package.metadata]
@@ -2806,6 +2845,7 @@ requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "django-stubs", specifier = ">=1.13.1" },
     { name = "edx-opaque-keys", specifier = "==3.1.0" },
+    { name = "sqlparse", specifier = ">=0.6.1" },
 ]
 
 [[package]]
