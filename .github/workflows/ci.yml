@@ -47,7 +47,7 @@ jobs:
     # Service containers to run
     services:
       postgres:
-        image: postgres@sha256:78481659c47e862334611ccdaf7c369c986b3046da9857112f3b309114a65fb4
+        image: postgres@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
         env:
           POSTGRES_PASSWORD: postgres
         # Set health checks to wait until postgres has started
