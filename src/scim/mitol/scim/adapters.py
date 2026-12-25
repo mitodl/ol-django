@@ -93,7 +93,7 @@ class UserAdapter(SCIMUser):
         """
 
         Returns:
-            bool: True is the user does not currently exist,
+            bool: True if the user does not currently exist,
             False if the user already exists.
         """
         return not bool(self.obj.id)
