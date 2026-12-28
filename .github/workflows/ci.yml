@@ -76,7 +76,8 @@ jobs:
       uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
     - name: Pin python-version ${{ matrix.python-version }}
-      run: uv python pin ${{ matrix.python-version }}
+      # uv reads `3.11` as 3.11.0, which is below the root `requires-python`.
+      run: uv python pin --no-project ${{ matrix.python-version }}
 
     - name: Install tox
       run: uv tool install tox --with tox-uv
