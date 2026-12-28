@@ -31,7 +31,7 @@ dependencies = [
   "urllib3-future",
 ]
 readme = "README.md"
-requires-python = ">= 3.11"
+requires-python = ">= 3.11.5"  # soupsieve releases with security fixes need 3.11.5
 
 [dependency-groups]
 # 0.5.4 is the fleet pin, but it is newer than `exclude-newer = "7d"` allows.
