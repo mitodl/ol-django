@@ -16,7 +16,8 @@ from django.views import View
 log = logging.getLogger(__name__)
 
 LOGOUT_NEXT_COOKIE_SALT = "mitol.apigateway.logout-next"
-# The longest encoded next the logout cookie carries. A longer one (e.g. a few
+LOGOUT_STATE_SALT = "mitol.apigateway.logout-state"
+# The longest encoded next the logout cookie or state carries. A longer one (e.g. a few
 # hundred non-ASCII characters) can push the response headers past a proxy's
 # header buffer (nginx's proxy_buffer_size is 4k by default), which fails the
 # logout with a 502 after the Django session has already ended. The same
@@ -102,6 +103,17 @@ def _logout_next_cookie_value(request: HttpRequest) -> str | None:
         return None
 
 
+def _logout_state_next(state: str | None) -> str | None:
+    """Return the next URL in the identity provider's state if its signature is ours."""
+    if not state:
+        return None
+    try:
+        return signing.loads(state, salt=LOGOUT_STATE_SALT)
+    except signing.BadSignature:
+        log.info("Ignoring a logout state with a bad signature")
+        return None
+
+
 class ApiGatewayLogoutView(View):
     """
     Log the user out of the app, the gateway and Keycloak, then send them to next.
@@ -117,11 +129,55 @@ class ApiGatewayLogoutView(View):
     Without a gateway session it ends the Django session and redirects straight
     to next. Sending a sessionless request to the gateway's logout path would
     reach Keycloak with no id_token_hint, which Keycloak rejects.
+
+    The Keycloak session can outlive the gateway's, though, and then the next
+    login needs no password. Override get_idp_logout_url to end it too.
     """
+
+    state_param = "state"
+    # Open edX adds this when it loads each IDA_LOGOUT_URI_LIST entry in a
+    # hidden iframe, where nobody can answer a logout confirmation.
+    no_redirect_param = "no_redirect"
 
     def get_default_redirect_url(self) -> str:
         """Return where to send the user when no usable next was given."""
         return resolve_url(settings.MITOL_APIGATEWAY_DEFAULT_POST_LOGOUT_DEST)
+
+    def get_idp_logout_url(
+        self,
+        request: HttpRequest,  # noqa: ARG002
+        state: str,  # noqa: ARG002
+    ) -> str | None:
+        """
+        Return the identity provider's logout URL for a request with no gateway session.
+
+        None (the default) skips the identity provider. Otherwise return its
+        end-session endpoint with client_id, a post_logout_redirect_uri that
+        points back at this view, and the given state, unchanged. The identity
+        provider must send state back: it marks the return leg, so without it
+        the user would be redirected in a loop.
+        """
+        return None
+
+    def _idp_logout_redirect(
+        self, request: HttpRequest, next_url: str
+    ) -> HttpResponse | None:
+        """Return a redirect to the identity provider's logout, if this app uses it."""
+        state_next_url = iri_to_uri(next_url)
+        next_length = len(state_next_url)
+        if next_length > LOGOUT_NEXT_COOKIE_MAX_URL_LENGTH:
+            state_next_url = iri_to_uri(self.get_default_redirect_url())
+        idp_logout_url = self.get_idp_logout_url(
+            request, signing.dumps(state_next_url, salt=LOGOUT_STATE_SALT)
+        )
+        if not idp_logout_url:
+            return None
+        if next_length > LOGOUT_NEXT_COOKIE_MAX_URL_LENGTH:
+            log.info(
+                "Ignoring a %d-character next, too long for the logout state",
+                next_length,
+            )
+        return HttpResponseRedirect(idp_logout_url)
 
     def get(
         self,
@@ -131,9 +187,13 @@ class ApiGatewayLogoutView(View):
     ) -> HttpResponse:
         """Log the user out and redirect."""
         cookie_name = settings.MITOL_APIGATEWAY_LOGOUT_NEXT_COOKIE_NAME
+        cookie_next_value = _logout_next_cookie_value(request)
         next_url = get_redirect_url(
             request,
-            cookie_values=[_logout_next_cookie_value(request)],
+            cookie_values=[
+                _logout_state_next(request.GET.get(self.state_param)),
+                cookie_next_value,
+            ],
             default=self.get_default_redirect_url(),
         )
 
@@ -161,6 +221,15 @@ class ApiGatewayLogoutView(View):
                 samesite="Lax",
             )
             return response
+
+        # A signed cookie means a gateway logout started in the last minute. Any
+        # state, even one that doesn't verify, means the identity provider sent
+        # the user back: returning there over a bad signature would loop.
+        is_return_leg = cookie_next_value is not None or self.state_param in request.GET
+        if not is_return_leg and self.no_redirect_param not in request.GET:
+            idp_response = self._idp_logout_redirect(request, next_url)
+            if idp_response is not None:
+                return idp_response
 
         response = HttpResponseRedirect(next_url)
         if cookie_name in request.COOKIES:
