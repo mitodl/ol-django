@@ -22,7 +22,7 @@ jobs:
       run: uv sync
 
     - name: Changelog
-      if: ${{ !contains(github.event.head_commit.author.name, 'renovate') }}
+      if: ${{ github.actor != 'renovate[bot]' }}
       run: uv run ol-release changelog check
 
       # A version bump merged to main is what publishes a release, so the
