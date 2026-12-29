@@ -7,9 +7,51 @@ import logging
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.http import HttpRequest
+from django.utils.crypto import constant_time_compare
 
 log = logging.getLogger(__name__)
 User = get_user_model()
+
+
+def has_gateway_proof(request: HttpRequest | dict | None) -> bool:
+    """
+    Return whether the request proves it came through the API gateway.
+
+    The proof is a secret the gateway adds to each request it signs a user in
+    on, in the MITOL_APIGATEWAY_PROOF_HEADER_NAME header. Without it, the
+    userinfo header could have been written by anything that can reach the app.
+
+    :param request: the HTTP request, a Channels scope dict, or None when the
+        caller of authenticate() didn't pass one, which proves nothing
+    :returns: True if the header holds one of MITOL_APIGATEWAY_PROOF_SECRETS, or
+        if that setting is empty, which turns the check off
+    """
+
+    if not settings.MITOL_APIGATEWAY_PROOF_SECRETS:
+        return True
+    if request is None:
+        return False
+
+    header_name = settings.MITOL_APIGATEWAY_PROOF_HEADER_NAME
+    if isinstance(request, HttpRequest):
+        token = request.META.get(header_name, "")
+    else:
+        scope_name = header_name.removeprefix("HTTP_").replace("_", "-").lower()
+        values = [
+            value.decode("latin-1")
+            for name, value in request.get("headers", [])
+            if name.decode("latin-1").lower() == scope_name
+        ]
+        # A repeated header is refused, as it is over HTTP, where the values
+        # arrive joined into one that matches nothing.
+        token = values[0] if len(values) == 1 else ""
+
+    # The proof has to be non-empty: a blank entry in the setting must not
+    # accept a request without the header.
+    return bool(token) and any(
+        constant_time_compare(token, secret)
+        for secret in settings.MITOL_APIGATEWAY_PROOF_SECRETS
+    )
 
 
 def decode_x_header(request: HttpRequest | dict | None) -> dict | None:
@@ -28,7 +70,8 @@ def decode_x_header(request: HttpRequest | dict | None) -> dict | None:
             one
     Returns:
     dict of decoded values, or None if there is no request, the header isn't
-    found, or it isn't a base64-encoded JSON object
+    found, it isn't a base64-encoded JSON object, or the request lacks the
+    gateway's proof (see has_gateway_proof)
     """
 
     if request is None:
@@ -49,17 +92,20 @@ def decode_x_header(request: HttpRequest | dict | None) -> dict | None:
             .replace("_", "-")
         )
         scope_headers = request.get("headers", [])
-        x_userinfo = [x[1] for x in scope_headers if x[0].decode() == check_header]
-
-        if len(x_userinfo) == 0:
-            log.warning("No %s header found", check_header)
-            return None
-
-        x_userinfo = x_userinfo.pop()
+        values = [x[1] for x in scope_headers if x[0].decode() == check_header]
+        x_userinfo = values[-1] if values else None
 
     if not x_userinfo:
         log.warning(
             "No %s header found", settings.MITOL_APIGATEWAY_USERINFO_HEADER_NAME
+        )
+        return None
+
+    if not has_gateway_proof(request):
+        log.warning(
+            "Ignoring %s header: the request has no valid %s",
+            settings.MITOL_APIGATEWAY_USERINFO_HEADER_NAME,
+            settings.MITOL_APIGATEWAY_PROOF_HEADER_NAME,
         )
         return None
 
@@ -133,6 +179,7 @@ def create_userinfo_header(user):
     Ex: new APIClient(headers=create_userinfo_header(myuser))
     This will use the model map in reverse. It will only care about the
     user_fields
+    If MITOL_APIGATEWAY_PROOF_SECRETS is set, the proof header is included.
     """
 
     model_map = settings.MITOL_APIGATEWAY_USERINFO_MODEL_MAP
@@ -142,4 +189,8 @@ def create_userinfo_header(user):
         for header_field, model_field in model_map["user_fields"].items()
     }
 
-    return {header_name: base64.b64encode(json.dumps(header_data).encode())}
+    headers = {header_name: base64.b64encode(json.dumps(header_data).encode())}
+    if settings.MITOL_APIGATEWAY_PROOF_SECRETS:
+        proof_name = settings.MITOL_APIGATEWAY_PROOF_HEADER_NAME.replace("HTTP_", "")
+        headers[proof_name] = settings.MITOL_APIGATEWAY_PROOF_SECRETS[0]
+    return headers

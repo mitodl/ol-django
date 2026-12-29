@@ -1255,3 +1255,28 @@ def test_user_synced_sent_when_authenticate_gets_no_request(
 
     assert result == test_user
     assert synced_receiver.call_args.kwargs["decoded_headers"] == {}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("headers", "accepted"),
+    [
+        (None, False),
+        ({}, False),
+        ({"X-Gateway-Secret": "wrong"}, False),
+        ({"X-Gateway-Secret": "value"}, True),
+    ],
+)
+def test_authenticate_needs_gateway_proof(rf, settings, headers, accepted):
+    """A caller that skips decode_x_header() can't look up or create a user."""
+
+    settings.MITOL_APIGATEWAY_PROOF_SECRETS = ["value"]
+    request = None if headers is None else rf.get("/", headers=headers)
+    existing = SsoUserFactory.create()
+    backend = ApisixRemoteUserBackend()
+
+    known = backend.authenticate(request, remote_user=existing.global_id)
+    backend.authenticate(request, remote_user="unknown-id")
+
+    assert known == (existing if accepted else None)
+    assert User.objects.filter(global_id="unknown-id").exists() is accepted
