@@ -169,7 +169,9 @@ def ip_to_country_code(ip_address: str, locale: str = "en") -> str:
     netaddr = ipaddress.ip_address(ip_address)
 
     ip_qset = models.NetBlock.objects.filter(
-        decimal_ip_start__lte=int(netaddr), decimal_ip_end__gte=int(netaddr)
+        is_ipv6=(netaddr.version == 6),  # noqa: PLR2004
+        decimal_ip_start__lte=int(netaddr),
+        decimal_ip_end__gte=int(netaddr),
     )
 
     if not ip_qset.exists():
