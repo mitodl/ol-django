@@ -36,12 +36,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **kwargs):  # noqa: ARG002
-        try:
-            geoname = Geoname.objects.filter(country_iso_code=kwargs["iso"]).first()
-        except Geoname.DoesNotExist:
-            raise CommandError(  # noqa: B904, TRY003
-                f"Could not find a Geoname record for {kwargs['iso']} - have you imported the MaxMind databases?"  # noqa: EM102, E501
-            )
+        geoname = Geoname.objects.filter(country_iso_code=kwargs["iso"]).first()
 
         netblocks = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
@@ -52,6 +47,11 @@ class Command(BaseCommand):
                 self.style.SUCCESS(f"{removed_count[0]} netblocks removed!")
             )
         else:
+            if geoname is None:
+                raise CommandError(  # noqa: TRY003
+                    f"Could not find a Geoname record for {kwargs['iso']} - have you imported the MaxMind databases?"  # noqa: EM102, E501
+                )
+
             for netblock in netblocks:
                 network = ipaddress.ip_network(netblock)
 
