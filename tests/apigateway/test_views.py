@@ -251,6 +251,35 @@ def test_login_anonymous_on_login_url_does_not_loop(client, settings):
     assert response.url == "/dashboard"
 
 
+@pytest.mark.parametrize("login_url", [LOGIN_PATH, "/login"])
+def test_login_refused_user_is_logged_out_of_the_gateway(
+    client, settings, user, gateway_header, login_url
+):
+    """
+    A user the app refuses has their gateway session ended. A restricted page in
+    next would send them back to the login path without end.
+    """
+    settings.LOGIN_URL = login_url
+    user.is_active = False
+    user.save()
+
+    response = client.get(LOGIN_PATH, {"next": "/dashboard"}, **gateway_header)
+
+    assert response.url == "/logout/oidc"
+
+
+def test_login_ignores_the_header_with_the_middleware_disabled(
+    client, settings, gateway_header
+):
+    """Without the middleware the header means nothing, and nothing serves logout."""
+    settings.MITOL_APIGATEWAY_DISABLE_MIDDLEWARE = True
+    settings.LOGIN_URL = LOGIN_PATH
+
+    response = client.get(LOGIN_PATH, {"next": "/dashboard"}, **gateway_header)
+
+    assert response.url == "/dashboard"
+
+
 def test_login_anonymous_on_login_url_name_under_script_prefix(settings):
     """
     A LOGIN_URL given as a URL name resolves under the script prefix, and

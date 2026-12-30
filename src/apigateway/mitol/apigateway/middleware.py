@@ -74,12 +74,12 @@ class ApisixUserMiddleware(RemoteUserMiddleware):
                 request.user = user
                 return
             # The header names someone else, or no longer resolves to the
-            # session user (e.g. configure_user raised, which
-            # ApisixRemoteUserBackend turns into None). RemoteUserMiddleware
-            # would authenticate a second time, running configure_user again,
-            # so act on this result as it would: log out the session only if a
-            # RemoteUserBackend logged it in (a ModelBackend session stays),
-            # then log in the user authenticate() returned, if any.
+            # session user (authenticate() returns None for a user the backend
+            # refused). RemoteUserMiddleware would authenticate a second time,
+            # running configure_user again, so act on this result as it would:
+            # log out the session only if a RemoteUserBackend logged it in (a
+            # ModelBackend session stays), then log in the user authenticate()
+            # returned, if any.
             self._remove_invalid_user(request)
             if user is not None:
                 request.user = user

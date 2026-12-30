@@ -261,6 +261,13 @@ class ApiGatewayLoginView(View):
     ) -> HttpResponse:
         """Redirect the user after login."""
         if not request.user.is_authenticated:
+            if not settings.MITOL_APIGATEWAY_DISABLE_MIDDLEWARE and request.META.get(
+                settings.MITOL_APIGATEWAY_USERINFO_HEADER_NAME
+            ):
+                # The gateway has a session, but the app refused its user (e.g.
+                # they're inactive). A restricted page in next would send them
+                # back here without end, so log them out and drop next.
+                return redirect(settings.MITOL_APIGATEWAY_LOGOUT_URL)
             gateway_redirect = self.get_gateway_login_redirect(request)
             if gateway_redirect is not None:
                 return gateway_redirect
