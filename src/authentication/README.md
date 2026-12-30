@@ -10,6 +10,8 @@ This is the Open Learning Django Authentication app. It provides a few key featu
 Load the package's settings:
 
 ```python
+from mitol.common.envs import import_settings_modules
+
 import_settings_modules("mitol.authentication.settings.djoser_settings")
 ```
 
