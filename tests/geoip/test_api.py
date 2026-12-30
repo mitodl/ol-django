@@ -16,9 +16,18 @@ from mitol.geoip.factories import (
     ("factory", "network", "address", "in_block"),
     [
         (NetBlockIPv4Factory, "192.0.2.0/24", "192.0.2.10", True),
+        (NetBlockIPv4Factory, "192.0.2.0/24", "192.0.2.0", True),
+        (NetBlockIPv4Factory, "192.0.2.0/24", "192.0.2.255", True),
         (NetBlockIPv4Factory, "192.0.2.0/24", "198.51.100.10", False),
         (NetBlockIPv4Factory, "192.0.2.0/24", "192.0.1.10", False),
         (NetBlockIPv6Factory, "2001:db8:1::/48", "2001:db8:1::10", True),
+        (NetBlockIPv6Factory, "2001:db8:1::/48", "2001:db8:1::", True),
+        (
+            NetBlockIPv6Factory,
+            "2001:db8:1::/48",
+            "2001:db8:1:ffff:ffff:ffff:ffff:ffff",
+            True,
+        ),
         (NetBlockIPv6Factory, "2001:db8:1::/48", "2001:db8:2::10", False),
         (NetBlockIPv6Factory, "2001:db8:1::/48", "2001:db8::10", False),
     ],
