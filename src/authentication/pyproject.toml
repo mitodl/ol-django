@@ -10,7 +10,7 @@ dependencies = [
   "django>=5.2",
   "sqlparse>=0.6.1",
   "djangorestframework>=3.18.3",
-  "djoser==2.3.4",
+  "djoser==2.3.5",
   "mitol-django-common",
   "mitol-django-mail",
 ]
