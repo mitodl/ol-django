@@ -6,6 +6,56 @@ and this project uses date-based versioning.
 
 <!-- scriv-insert-here -->
 
+<a id='changelog-2026.12.30'></a>
+## [2026.12.30] - 2026-12-30
+
+### Changed
+
+- Raised the minimum supported Django to 5.2. Django 4.2 reached end of life on
+  2026-04-07, and 5.0 and 5.1 before it (2025-04-02 and 2025-12-03), leaving
+  5.2 as the only supported LTS, so the 4.2, 5.0 and 5.1 CI legs are gone.
+
+- `social-auth-app-django` 7.2.0 and `social-auth-core` 6.2.0 are major upgrades
+  for consumers (see the [social-app-django] and [social-core] changelogs):
+  - `social:begin` now only accepts POST, so login links that use GET must
+    become forms. Email and username login forms that submit to
+    `social:complete` must also use POST, with a CSRF token.
+  - Most exceptions are gone from `social_core.exceptions`, including
+    `MissingBackend`, `AuthAlreadyAssociated` and `AuthForbidden`.
+  - Code that creates `UserSocialAuth` rows directly must set `id_key` (`"email"`
+    for the email backend), or those users can't log in.
+  - Migration 0020 sets `id_key` on existing rows only for a fixed list of
+    providers. Apps with other provider names must set `SOCIAL_AUTH_OLD_ID_KEYS`
+    before migrating, or some of those users may not be able to log in.
+  - Apps with `social_django` installed must run its new migrations (0018 to
+    0022). Apps on `social-auth-app-django` 5.4.3 or older also pick up 0017,
+    which requires a non-empty `uid`. Upgrade web and workers together: the new
+    code can't read or create social-auth rows before migration 0018, and the
+    old code can't create them after it.
+
+[social-app-django]: https://github.com/python-social-auth/social-app-django/blob/master/CHANGELOG.md
+[social-core]: https://github.com/python-social-auth/social-core/blob/master/CHANGELOG.md
+
+### Security
+
+- Require `djangorestframework>=3.18.3`. Earlier releases are affected by
+  GHSA-3547-9m27-7rxg, GHSA-33wh-fxxf-88vv and GHSA-xw6w-gcfp-cf8m, and 3.18.2
+  has a regression in `order_by_precedence`.
+  This moves consumers below DRF 3.18 past a breaking change in 3.18.0: list
+  serializer (`many=True`) errors are now a dict keyed by index instead of a
+  list. Setting `LIST_SERIALIZER_ERRORS_AS_DICT` to `False` in
+  `REST_FRAMEWORK` keeps the old format until DRF 3.20.
+
+- Require `sqlparse>=0.6.1`. Django depends on sqlparse with a lower floor, and
+  earlier releases are affected by GHSA-xmww-55xg-h3vc (CVE-2026-112307) and
+  GHSA-3r5h-5jcg-gmgg.
+
+- Require `social-auth-app-django>=7.2.0`, which brings in
+  `social-auth-core>=6.2.0`, and update `djoser` to 2.3.5, the first release
+  that allows them. Earlier `social-auth-core` releases are affected by
+  GHSA-h2r5-x5m7-3935 (CVE-2026-115910), GHSA-vq6g-g6c7-5f2j (CVE-2026-57175)
+  and others.
+
 <a id='changelog-2026.10.30'></a>
 ## [2026.10.30] - 2026-10-30
 
