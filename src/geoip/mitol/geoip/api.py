@@ -139,7 +139,9 @@ def import_maxmind_database(import_type: str, import_filename: str) -> None:
             import_type == MAXMIND_CSV_COUNTRY_BLOCKS_IPV4_LITE  # noqa: PLR1714, RUF100, SIM109
             or import_type == MAXMIND_CSV_COUNTRY_BLOCKS_IPV6_LITE
         ):
-            models.NetBlock.objects.filter(is_ipv6=False).delete()
+            models.NetBlock.objects.filter(
+                is_ipv6=import_type == MAXMIND_CSV_COUNTRY_BLOCKS_IPV6_LITE
+            ).delete()
 
         if import_type in [
             MAXMIND_CSV_COUNTRY_BLOCKS_IPV4_LITE,
