@@ -51,6 +51,8 @@ class TestDjoserView:
         self, mocker, settings, mailoutbox, client, user, set_notification_backend
     ):
         """Password reset uses the package's reply-to and an optional backend"""
+        settings.MITOL_AUTHENTICATION_FROM_EMAIL = "from@example.com"
+        settings.MITOL_AUTHENTICATION_REPLY_TO_EMAIL = "reply-to@example.com"
         if set_notification_backend:
             settings.EMAIL_BACKEND = "django.core.mail.backends.dummy.EmailBackend"
             settings.NOTIFICATION_EMAIL_BACKEND = (
@@ -66,6 +68,22 @@ class TestDjoserView:
 
         assert response.status_code == status.HTTP_204_NO_CONTENT
         assert [message.to for message in mailoutbox] == [[user.email]]
-        assert mailoutbox[0].extra_headers == {
-            "Reply-To": settings.MITOL_AUTHENTICATION_REPLY_TO_EMAIL
-        }
+        assert mailoutbox[0].from_email == "from@example.com"
+        assert mailoutbox[0].extra_headers == {"Reply-To": "reply-to@example.com"}
+
+    @pytest.mark.parametrize("email", [EMAIL, "unknown@example.com"])
+    @pytest.mark.usefixtures("user")
+    def test_password_reset_mail_server_down(self, mocker, settings, client, email):
+        """A mail server outage doesn't reveal which accounts exist"""
+        settings.NOTIFICATION_EMAIL_BACKEND = (
+            "django.core.mail.backends.smtp.EmailBackend"
+        )
+        mocker.patch("smtplib.SMTP", side_effect=ConnectionRefusedError)
+        mocker.patch(
+            "mitol.authentication.views.djoser_views.render_email_templates",
+            return_value=("subject", "text", "<p>html</p>"),
+        )
+
+        response = client.post(reverse("password-reset-api"), {"email": email})
+
+        assert response.status_code == status.HTTP_204_NO_CONTENT

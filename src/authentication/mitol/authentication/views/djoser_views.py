@@ -41,23 +41,24 @@ class CustomPasswordResetEmail(DjoserPasswordResetEmail):
         """  # noqa: D401
         context = self.get_context_data()
         context.update(self.context)
-        with django_mail.get_connection(
+        subject, text_body, html_body = render_email_templates(
+            "password_reset", context
+        )
+        msg = AnymailMessage(
+            subject=subject,
+            body=text_body,
+            to=to,
+            from_email=settings.MITOL_AUTHENTICATION_FROM_EMAIL,
             # None falls back to EMAIL_BACKEND
-            getattr(settings, "NOTIFICATION_EMAIL_BACKEND", None)
-        ) as connection:
-            subject, text_body, html_body = render_email_templates(
-                "password_reset", context
-            )
-            msg = AnymailMessage(
-                subject=subject,
-                body=text_body,
-                to=to,
-                from_email=settings.MITOL_AUTHENTICATION_FROM_EMAIL,
-                connection=connection,
-                headers={"Reply-To": settings.MITOL_AUTHENTICATION_REPLY_TO_EMAIL},
-            )
-            msg.attach_alternative(html_body, "text/html")
-            send_message(msg)
+            connection=django_mail.get_connection(
+                getattr(settings, "NOTIFICATION_EMAIL_BACKEND", None)
+            ),
+            headers={"Reply-To": settings.MITOL_AUTHENTICATION_REPLY_TO_EMAIL},
+        )
+        msg.attach_alternative(html_body, "text/html")
+        # Opens the connection itself, so an outage is logged instead of returning
+        # a 500 only for emails that have an account
+        send_message(msg)
 
     def get_context_data(self):
         """Adds base_url to the template context"""  # noqa: D401
