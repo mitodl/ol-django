@@ -1,4 +1,24 @@
 
+<a id='changelog-2026.12.30'></a>
+## [2026.12.30] - 2026-12-30
+
+### Changed
+
+- Raised the minimum supported Django to 5.2. Django 4.2 reached end of life on
+  2026-04-07, and 5.0 and 5.1 before it (2025-04-02 and 2025-12-03), leaving
+  5.2 as the only supported LTS, so the 4.2, 5.0 and 5.1 CI legs are gone.
+
+### Fixed
+
+- `is_enabled` calls PostHog's `get_feature_flag_result` instead of
+  `get_feature_flag`, which emits a `DeprecationWarning` since posthog 7.14.0.
+
+### Security
+
+- Require `sqlparse>=0.6.1`. Django depends on sqlparse with a lower floor, and
+  earlier releases are affected by GHSA-xmww-55xg-h3vc (CVE-2026-112307) and
+  GHSA-3r5h-5jcg-gmgg.
+
 <a id='changelog-2026.10.30'></a>
 ## [2026.10.30] - 2026-10-30
 

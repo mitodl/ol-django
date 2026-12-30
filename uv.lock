@@ -2622,7 +2622,7 @@ provides-extras = ["sentry", "celery", "django", "postgres"]
 
 [[package]]
 name = "mitol-django-olposthog"
-version = "2026.10.30"
+version = "2026.12.30"
 source = { editable = "src/olposthog" }
 dependencies = [
     { name = "certifi" },
