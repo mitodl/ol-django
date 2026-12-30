@@ -52,7 +52,7 @@ map to anything, so there's no match for any of the private network IPs.
 If you'd like these IPs to match something, you can add that data by running the
 `create_private_maxmind_data` command. This will create a set of fake netblock
 records for the 3 private network blocks available:
-* 10.0.0.0/24
+* 10.0.0.0/8
 * 172.16.0.0/12 _(172.16.0.0-172.31.255.255)_
 * 192.168.0.0/16
 
