@@ -75,11 +75,20 @@ def test_is_enabled_posthog_client(mocker, caplog, settings, flag, expected):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         assert features.is_enabled("testing_function") == expected
+        assert features.is_enabled("testing_function") == expected
 
-    assert flags_request.call_count == 1
-    assert json.loads(flags_request.calls[0].request.body)["flag_keys_to_evaluate"] == [
-        "testing_function"
-    ]
+    # the second lookup comes from the cache, unless PostHog had no value to cache
+    assert flags_request.call_count == (1 if flag else 2)
+    request_body = json.loads(flags_request.calls[0].request.body)
+    assert request_body["flag_keys_to_evaluate"] == ["testing_function"]
+    # the PostHog client adds properties of its own
+    assert (
+        request_body["person_properties"].items()
+        >= {
+            "environment": "prod",
+            "user_id": "fake_host_name",
+        }.items()
+    )
     assert "raised unexpectedly" not in caplog.text
 
 
@@ -245,6 +254,7 @@ def test_posthog_flag_cache_timeout(mocker, settings):
     assert features.is_enabled("test_function")
     flag_result_mock.assert_called()
 
+    flag_result_mock.reset_mock()
     time_freezer.start()
     assert features.is_enabled("test_function")
     flag_result_mock.assert_called()
