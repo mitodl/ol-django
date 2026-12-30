@@ -18,15 +18,20 @@ and this project uses date-based versioning.
 - `social-auth-app-django` 7.2.0 and `social-auth-core` 6.2.0 are major upgrades
   for consumers (see the [social-app-django] and [social-core] changelogs):
   - `social:begin` now only accepts POST, so login links that use GET must
-    become forms.
-  - Several exceptions are gone from `social_core.exceptions`, including
+    become forms. Email and username login forms that submit to
+    `social:complete` must also use POST, with a CSRF token.
+  - Most exceptions are gone from `social_core.exceptions`, including
     `MissingBackend`, `AuthAlreadyAssociated` and `AuthForbidden`.
   - Code that creates `UserSocialAuth` rows directly must set `id_key` (`"email"`
     for the email backend), or those users can't log in.
+  - Migration 0020 sets `id_key` on existing rows only for a fixed list of
+    providers. Apps with other provider names must set `SOCIAL_AUTH_OLD_ID_KEYS`
+    before migrating, or some of those users may not be able to log in.
   - Apps with `social_django` installed must run its new migrations (0018 to
-    0022). Upgrade web and workers together: the new code can't read or create
-    social-auth rows before migration 0018, and the old code can't create them
-    after it.
+    0022). Apps on `social-auth-app-django` 5.4.3 or older also pick up 0017,
+    which requires a non-empty `uid`. Upgrade web and workers together: the new
+    code can't read or create social-auth rows before migration 0018, and the
+    old code can't create them after it.
 
 [social-app-django]: https://github.com/python-social-auth/social-app-django/blob/master/CHANGELOG.md
 [social-core]: https://github.com/python-social-auth/social-core/blob/master/CHANGELOG.md
