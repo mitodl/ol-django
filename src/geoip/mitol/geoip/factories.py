@@ -31,7 +31,8 @@ class NetBlockIPv4Factory(DjangoModelFactory):
 
     is_ipv6 = False
 
-    network = Sequence(lambda n: f"10.{n // 256}.{n % 256}.0/24")
+    # Not 10.0.0.0/8, which create_private_maxmind_data adds as a netblock
+    network = Sequence(lambda n: f"11.{n // 256}.{n % 256}.0/24")
 
     geoname_id = LazyFunction(lambda: GeonameFactory.create().geoname_id)
 
