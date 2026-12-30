@@ -45,3 +45,27 @@ class TestDjoserView:
         client.force_login(user)
         client.post(reverse("set-password-api"), {})
         assert update_session_patch.called is expected_session_update
+
+    @pytest.mark.parametrize("set_notification_backend", [False, True])
+    def test_password_reset_email(  # noqa: PLR0913, PLR0917
+        self, mocker, settings, mailoutbox, client, user, set_notification_backend
+    ):
+        """Password reset uses the package's reply-to and an optional backend"""
+        if set_notification_backend:
+            settings.EMAIL_BACKEND = "django.core.mail.backends.dummy.EmailBackend"
+            settings.NOTIFICATION_EMAIL_BACKEND = (
+                "django.core.mail.backends.locmem.EmailBackend"
+            )
+        # apps supply the password_reset templates
+        mocker.patch(
+            "mitol.authentication.views.djoser_views.render_email_templates",
+            return_value=("subject", "text", "<p>html</p>"),
+        )
+
+        response = client.post(reverse("password-reset-api"), {"email": user.email})
+
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        assert [message.to for message in mailoutbox] == [[user.email]]
+        assert mailoutbox[0].extra_headers == {
+            "Reply-To": settings.MITOL_AUTHENTICATION_REPLY_TO_EMAIL
+        }

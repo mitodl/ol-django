@@ -42,7 +42,8 @@ class CustomPasswordResetEmail(DjoserPasswordResetEmail):
         context = self.get_context_data()
         context.update(self.context)
         with django_mail.get_connection(
-            settings.NOTIFICATION_EMAIL_BACKEND
+            # None falls back to EMAIL_BACKEND
+            getattr(settings, "NOTIFICATION_EMAIL_BACKEND", None)
         ) as connection:
             subject, text_body, html_body = render_email_templates(
                 "password_reset", context
