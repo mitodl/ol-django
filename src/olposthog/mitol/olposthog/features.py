@@ -175,13 +175,13 @@ def is_enabled(
 
     log.debug("Retrieving %s from Posthog", name)
 
-    # value will be None if either there is no value or we can't get a response back.
+    # result will be None if either there is no value or we can't get a response back.
     # The PostHog SDK catches errors internally and returns None; an exception
     # here would be highly unexpected, but we guard anyway.
     try:
         with _circuit_breaker_watch():
-            value = (
-                posthog.get_feature_flag(
+            result = (
+                posthog.get_feature_flag_result(
                     name,
                     unique_id,
                     person_properties=person_properties,
@@ -190,9 +190,10 @@ def is_enabled(
                 else None
             )
     except Exception:
-        log.exception("PostHog get_feature_flag raised unexpectedly")
+        log.exception("PostHog get_feature_flag_result raised unexpectedly")
         return settings.FEATURES.get(name, default or False)
 
+    value = result.get_value() if result else None
     if value is None:
         return settings.FEATURES.get(name, default or False)
 
