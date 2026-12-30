@@ -3,8 +3,8 @@ Creates a set of netblocks for the private IPv4 netblocks, which aren't in the
 MaxMind dataset.
 
 The ISO code must match one that we've imported from MaxMind, so if you haven't
-imported the geonames data yet, this will not work (since we have to map the
-created netblock to a geoname anyway).
+imported the geonames data yet, creating them will not work (since we have to map
+the created netblock to a geoname anyway). Removing them with --remove will.
 """  # noqa: INP001
 
 import ipaddress
