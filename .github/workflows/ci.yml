@@ -35,6 +35,7 @@ jobs:
     runs-on: ubuntu-24.04
     name: Python tests (Python ${{ matrix.python-version}}, Django ${{ matrix.django-version
       }})
+    timeout-minutes: 20
     strategy:
       matrix:
         python-version:
