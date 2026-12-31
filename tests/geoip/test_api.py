@@ -2,54 +2,44 @@
 Tests for the MaxMind IP lookup stuff.
 """
 
-import ipaddress
-
-import faker
 import pytest
 from mitol.geoip.api import ip_to_country_code
-from mitol.geoip.factories import NetBlockIPv4Factory, NetBlockIPv6Factory
-
-fake = faker.Factory.create()
+from mitol.geoip.factories import (
+    GeonameFactory,
+    NetBlockIPv4Factory,
+    NetBlockIPv6Factory,
+)
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "v4,in_block",  # noqa: PT006
+    ("factory", "network", "address", "in_block"),
     [
-        [True, True],  # noqa: PT007
-        [True, False],  # noqa: PT007
-        [False, True],  # noqa: PT007
-        [False, False],  # noqa: PT007
+        (NetBlockIPv4Factory, "192.0.2.0/24", "192.0.2.10", True),
+        (NetBlockIPv4Factory, "192.0.2.0/24", "192.0.2.0", True),
+        (NetBlockIPv4Factory, "192.0.2.0/24", "192.0.2.255", True),
+        (NetBlockIPv4Factory, "192.0.2.0/24", "198.51.100.10", False),
+        (NetBlockIPv4Factory, "192.0.2.0/24", "192.0.1.10", False),
+        (NetBlockIPv6Factory, "2001:db8:1::/48", "2001:db8:1::10", True),
+        (NetBlockIPv6Factory, "2001:db8:1::/48", "2001:db8:1::", True),
+        (
+            NetBlockIPv6Factory,
+            "2001:db8:1::/48",
+            "2001:db8:1:ffff:ffff:ffff:ffff:ffff",
+            True,
+        ),
+        (NetBlockIPv6Factory, "2001:db8:1::/48", "2001:db8:2::10", False),
+        (NetBlockIPv6Factory, "2001:db8:1::/48", "2001:db8::10", False),
     ],
 )
-def test_ipv4_lookup(v4, in_block):
+def test_ip_lookup(factory, network, address, in_block):
     """
-    Test to see if a given IPv4 address can be looked up. If the IP is in a
+    Test to see if a given IP address can be looked up. If the IP is in a
     netblock we've seen, then you should get a country code back. If not, you
     should get None.
     """
-    factory_block = NetBlockIPv4Factory.create() if v4 else NetBlockIPv6Factory.create()
+    geoname = GeonameFactory.create()
+    factory.create(network=network, geoname_id=geoname.geoname_id)
 
-    netblock = (
-        ipaddress.IPv4Network(factory_block.network)
-        if v4
-        else ipaddress.IPv6Network(factory_block.network)
-    )
-
-    while True:
-        test_address = ipaddress.ip_address(fake.ipv4() if v4 else fake.ipv6())
-        if (
-            in_block
-            and (
-                int(test_address) >= int(netblock[0])
-                and int(test_address) <= int(netblock[-1])
-            )
-        ) or (
-            int(test_address) < int(netblock[0])
-            or int(test_address) > int(netblock[-1])
-        ):
-            break
-
-    result = ip_to_country_code(str(test_address))
-
-    assert (result is not None and in_block) or result is None
+    expected = geoname.country_iso_code if in_block else None
+    assert ip_to_country_code(address) == expected
