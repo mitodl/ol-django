@@ -9,7 +9,6 @@ jobs:
   changelog:
     runs-on: ubuntu-24.04
     name: Check for required changelogs
-    if: ${{ !contains(github.event.head_commit.author, 'renovate') }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -23,6 +22,7 @@ jobs:
       run: uv sync
 
     - name: Changelog
+      if: ${{ github.actor != 'renovate[bot]' }}
       run: uv run ol-release changelog check
 
       # A version bump merged to main is what publishes a release, so the
