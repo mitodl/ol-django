@@ -11,8 +11,8 @@ MITOL_AUTHENTICATION_FROM_EMAIL = get_string(
     description="E-mail to use for the from field",
 )
 
-MITOL_AUTHENTICATION_REPLY_TO_ADDRESS = get_string(
-    name="MITOL_AUTHENTICATION_REPLY_TO_ADDRESS",
+MITOL_AUTHENTICATION_REPLY_TO_EMAIL = get_string(
+    name="MITOL_AUTHENTICATION_REPLY_TO_EMAIL",
     default="webmaster@localhost",
     description="E-mail to use for reply-to address of emails",
 )
