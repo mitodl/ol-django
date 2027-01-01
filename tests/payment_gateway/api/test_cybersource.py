@@ -690,7 +690,7 @@ def create_transaction_detail_record():
             **{
                 "cavv": None,
                 "eci_raw": None,
-                "strong_authentication": cs_models.TssV2TransactionsGet200ResponseConsumerAuthenticationInformationStrongAuthentication(  # noqa: E501
+                "strong_authentication": cs_models.ConsumerAuthenticationInformationStrongAuthentication(  # noqa: E501
                     **{
                         "delegated_authentication_exemption_indicator": None,
                         "low_value_exemption_indicator": None,

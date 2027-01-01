@@ -38,7 +38,7 @@ Values that do not come from CyberSource account directly:
 
 `cybersource-rest-client-python` depends on `urllib3-future` rather than `urllib3`. The `urllib3-future` wheel ships a top-level `urllib3` package and a `.pth` file that copies it over `site-packages/urllib3` whenever the interpreter starts, so installing it replaces the urllib3 that requests, botocore, and sentry-sdk use for the whole environment.
 
-To keep the genuine urllib3, install a metadata-only `urllib3-future` in its place. The name has to be installed, because the SDK's `ApiClient` calls `pkg_resources.require("cybersource-rest-client-python")`, which checks every declared requirement. With uv, add a local project that declares the name and ships no code:
+To keep the genuine urllib3, install a metadata-only `urllib3-future` in its place. Something has to provide the name, because the SDK declares `urllib3-future` as a requirement and a resolver installs the real one otherwise. With uv, add a local project that declares the name and ships no code:
 
 ```toml
 # shims/urllib3-future/pyproject.toml

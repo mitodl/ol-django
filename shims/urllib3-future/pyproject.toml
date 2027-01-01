@@ -1,11 +1,8 @@
 # Metadata-only stand-in for the real `urllib3-future` distribution, used by this
 # workspace's own environment. It is not published.
 #
-# cybersource-rest-client-python >= 0.0.70 declares `Requires-Dist: urllib3-future`, and
-# CyberSource.api_client.ApiClient.__init__ calls
-# pkg_resources.require("cybersource-rest-client-python"), which resolves that
-# requirement against the installed distributions. So the name has to be installed or
-# every CyberSource API client raises pkg_resources.DistributionNotFound.
+# cybersource-rest-client-python >= 0.0.70 declares `Requires-Dist: urllib3-future`, so
+# uv installs the real package unless something else provides the name.
 #
 # The real package cannot be installed: its wheel ships a top-level `urllib3/` package
 # plus a .pth that copies it over site-packages/urllib3 at interpreter startup, replacing
