@@ -2180,7 +2180,7 @@ requires-dist = [
 
 [[package]]
 name = "mitol-django-authentication"
-version = "2026.12.30"
+version = "2027.1.1"
 source = { editable = "src/authentication" }
 dependencies = [
     { name = "certifi" },
