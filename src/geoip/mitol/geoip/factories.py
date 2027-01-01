@@ -5,7 +5,7 @@ Factories for MaxMind data
 import ipaddress
 
 import faker
-from factory import LazyAttribute, LazyFunction, fuzzy
+from factory import LazyAttribute, LazyFunction, Sequence, fuzzy
 from factory.django import DjangoModelFactory
 from mitol.geoip import models
 
@@ -18,9 +18,9 @@ class GeonameFactory(DjangoModelFactory):
     geoname_id = fuzzy.FuzzyInteger(0, 2147483647)
     locale_code = "en"
     continent_code = fuzzy.FuzzyText(length=2)
-    continent_name = fake.unique.last_name()
-    country_iso_code = fake.unique.country_code()
-    country_name = fake.unique.country()
+    continent_name = LazyFunction(fake.last_name)
+    country_iso_code = LazyFunction(fake.country_code)
+    country_name = LazyFunction(fake.country)
 
     class Meta:
         model = models.Geoname
@@ -31,7 +31,8 @@ class NetBlockIPv4Factory(DjangoModelFactory):
 
     is_ipv6 = False
 
-    network = fake.unique.ipv4(network=True)
+    # Not 10.0.0.0/8, which create_private_maxmind_data adds as a netblock
+    network = Sequence(lambda n: f"11.{n // 256}.{n % 256}.0/24")
 
     geoname_id = LazyFunction(lambda: GeonameFactory.create().geoname_id)
 
@@ -53,7 +54,7 @@ class NetBlockIPv6Factory(DjangoModelFactory):
 
     is_ipv6 = True
 
-    network = fake.unique.ipv6(network=True)
+    network = Sequence(lambda n: f"2001:db8:{n:x}::/48")
 
     geoname_id = LazyFunction(lambda: GeonameFactory.create().geoname_id)
 
