@@ -139,7 +139,9 @@ def import_maxmind_database(import_type: str, import_filename: str) -> None:
             import_type == MAXMIND_CSV_COUNTRY_BLOCKS_IPV4_LITE  # noqa: PLR1714, RUF100, SIM109
             or import_type == MAXMIND_CSV_COUNTRY_BLOCKS_IPV6_LITE
         ):
-            models.NetBlock.objects.filter(is_ipv6=False).delete()
+            models.NetBlock.objects.filter(
+                is_ipv6=import_type == MAXMIND_CSV_COUNTRY_BLOCKS_IPV6_LITE
+            ).delete()
 
         if import_type in [
             MAXMIND_CSV_COUNTRY_BLOCKS_IPV4_LITE,
@@ -167,7 +169,9 @@ def ip_to_country_code(ip_address: str, locale: str = "en") -> str:
     netaddr = ipaddress.ip_address(ip_address)
 
     ip_qset = models.NetBlock.objects.filter(
-        decimal_ip_start__lte=int(netaddr), decimal_ip_end__gte=int(netaddr)
+        is_ipv6=(netaddr.version == 6),  # noqa: PLR2004
+        decimal_ip_start__lte=int(netaddr),
+        decimal_ip_end__gte=int(netaddr),
     )
 
     if not ip_qset.exists():
