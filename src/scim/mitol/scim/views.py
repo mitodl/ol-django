@@ -121,7 +121,7 @@ class BulkView(djs_views.SCIMView):
         body = self.load_body(request.body)
 
         if body.get("schemas") != [constants.SchemaURI.BULK_REQUEST]:
-            msg = "Invalid schema uri. Must be SearchRequest."
+            msg = "Invalid schema uri. Must be BulkRequest."
             raise exceptions.BadRequestError(msg)
 
         fail_on_errors = body.get("failOnErrors", None)
@@ -153,7 +153,7 @@ class BulkView(djs_views.SCIMView):
         num_errors = 0
 
         for operation in operations:
-            # per-spec,if we've hit the error threshold stop processing and return
+            # per-spec, if we've hit the error threshold stop processing and return
             if fail_on_errors is not None and num_errors >= fail_on_errors:
                 break
 

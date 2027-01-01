@@ -620,6 +620,19 @@ def test_user_adapter_init_lock_user_false(mocker):
 
 
 @pytest.mark.django_db
+def test_bulk_rejects_wrong_schema(scim_client):
+    """A bulk request with the wrong schema should name the one it needs"""
+    resp = scim_client.post(
+        reverse("ol-scim:bulk"),
+        content_type="application/scim+json",
+        data=json.dumps({"schemas": ["bogus"], "Operations": []}),
+    )
+
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"Response: {resp.content}"
+    assert resp.json()["detail"] == "Invalid schema uri. Must be BulkRequest."
+
+
+@pytest.mark.django_db
 def test_bulk_post_dispatches_to_custom_users_view(scim_client, mocker):
     """BulkView must route POST operations through our UsersView"""
     mock_post = mocker.patch.object(
