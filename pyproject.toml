@@ -40,7 +40,7 @@ prek = ["prek==0.5.7"]
 dev = [
     {include-group = "prek"},
     "anys>=0.3.1",
-    "coverage<=7.16.2",
+    "coverage<=7.18.0",
     "deepmerge>=2.0",
     "dj-database-url",
     "django-stubs[compatible-mypy]",
